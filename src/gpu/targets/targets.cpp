@@ -120,25 +120,27 @@ void Targets::BeginFrame() {
   backend.patches.ReleaseDepthResolveSlot(backend.slot_);
   backend.upscale.ReleaseSlot(backend.slot_);
   backend.streams.ApplyWritebacks(backend.slot_);
-  // The draw texture sets of the frame that last held the slot (DrawTextureSet), and the writes below
-  // change what heap indices hold.
+  // The draw texture sets retired in the frame that last held the slot (DrawTextureSet); the writes below
+  // stamp the elements they change.
   backend.ResetDrawTextureSets(backend.slot_);
-  ++backend.heap_epoch_;
   list_ = backend.lists_[backend.slot_].get();
   slice_base_ = slice_origin_ + uint64_t(backend.slot_) * backend.upload_slice_size_;
   for (uint32_t index : retired_descriptor_slots_[backend.slot_]) {
     backend.set_2d_->setTexture(index, backend.white_2d_.get(), RenderTextureLayout::SHADER_READ);
+    backend.NoteHeapWrite(GpuBackend::kHeap2D, index);
     written_2d_[index] = {backend.white_2d_.get(), nullptr};
     free_descriptors_.push_back(index);
   }
   retired_descriptor_slots_[backend.slot_].clear();
   for (uint32_t index : retired_3d_descriptor_slots_[backend.slot_]) {
     backend.set_3d_->setTexture(index, backend.white_3d_.get(), RenderTextureLayout::SHADER_READ);
+    backend.NoteHeapWrite(GpuBackend::kHeap3D, index);
     free_3d_descriptors_.push_back(index);
   }
   retired_3d_descriptor_slots_[backend.slot_].clear();
   for (uint32_t index : retired_cube_descriptor_slots_[backend.slot_]) {
     backend.set_cube_->setTexture(index, backend.white_cube_.get(), RenderTextureLayout::SHADER_READ, backend.white_cube_view_.get());
+    backend.NoteHeapWrite(GpuBackend::kHeapCube, index);
     free_cube_descriptors_.push_back(index);
   }
   retired_cube_descriptor_slots_[backend.slot_].clear();

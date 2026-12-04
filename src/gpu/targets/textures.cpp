@@ -537,7 +537,7 @@ uint32_t Textures::GetSampler(const xenos::TextureFetch& fetch, int32_t extra_bi
   const uint32_t index = next_sampler_++;
   backend.samplers_[index] = std::move(sampler);
   backend.set_samplers_->setSampler(index, backend.samplers_[index].get());
-  ++backend.heap_epoch_;
+  backend.NoteHeapWrite(GpuBackend::kHeapSamplers, index);
   sampler_indices_.emplace(key, index);
   return index;
 }
@@ -725,7 +725,7 @@ uint32_t Textures::GetGuestStackedTexture(const xenos::TextureFetch& fetch) {
   backend.targets.Transition(texture.texture.get(), texture.layout, RenderTextureLayout::SHADER_READ);
   backend.set_3d_->setTexture(texture.descriptor, texture.texture.get(), RenderTextureLayout::SHADER_READ,
                               texture.view.get());
-  ++backend.heap_epoch_;
+  backend.NoteHeapWrite(GpuBackend::kHeap3D, texture.descriptor);
   ++backend.stats_.textures_decoded;
   if (kind != BcKind::kNone) ++backend.stats_.textures_bc;
   return texture.descriptor;
@@ -803,7 +803,7 @@ uint32_t Textures::GetGuestVolumeTexture(const xenos::TextureFetch& fetch) {
                                staging));
   backend.targets.Transition(texture.texture.get(), texture.layout, RenderTextureLayout::SHADER_READ);
   backend.set_3d_->setTexture(texture.descriptor, texture.texture.get(), RenderTextureLayout::SHADER_READ);
-  ++backend.heap_epoch_;
+  backend.NoteHeapWrite(GpuBackend::kHeap3D, texture.descriptor);
   ++backend.stats_.textures_decoded;
   return texture.descriptor;
 }
@@ -917,7 +917,7 @@ uint32_t Textures::GetGuestCubeTexture(const xenos::TextureFetch& fetch) {
   backend.targets.Transition(texture.texture.get(), texture.layout, RenderTextureLayout::SHADER_READ);
   backend.set_cube_->setTexture(texture.descriptor, texture.texture.get(), RenderTextureLayout::SHADER_READ,
                         texture.view.get());
-  ++backend.heap_epoch_;
+  backend.NoteHeapWrite(GpuBackend::kHeapCube, texture.descriptor);
   ++backend.stats_.textures_decoded;
   if (kind != BcKind::kNone) ++backend.stats_.textures_bc;
   return texture.descriptor;

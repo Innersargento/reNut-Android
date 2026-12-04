@@ -401,10 +401,11 @@ void GpuBackend::ShutdownContext() {
 
 void GpuBackend::DestroyDrawTextureSets() {
   VkDevice vk_device = static_cast<VulkanDevice*>(device_)->vk;
-  for (DrawTextureSets& sets : draw_texture_sets_) {
-    for (VkDescriptorPool pool : sets.pools) vkDestroyDescriptorPool(vk_device, pool, nullptr);
-    sets = DrawTextureSets{};
-  }
+  for (VkDescriptorPool pool : draw_set_pools_) vkDestroyDescriptorPool(vk_device, pool, nullptr);
+  draw_set_pools_.clear();
+  draw_set_pool_ = 0;
+  draw_sets_.clear();
+  for (auto& retired : draw_sets_retired_) retired.clear();
   if (draw_set_layout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(vk_device, draw_set_layout_, nullptr);
   draw_set_layout_ = VK_NULL_HANDLE;
 }
@@ -412,60 +413,108 @@ void GpuBackend::DestroyDrawTextureSets() {
 void GpuBackend::ResetDrawTextureSets(uint32_t slot) {
   if (!per_draw_textures_) return;
   VkDevice vk_device = static_cast<VulkanDevice*>(device_)->vk;
-  DrawTextureSets& sets = draw_texture_sets_[slot];
-  for (VkDescriptorPool pool : sets.pools) vkResetDescriptorPool(vk_device, pool, 0);
-  sets.current = 0;
-  sets.cache.clear();
+  auto& retired = draw_sets_retired_[slot];
+  for (const auto& [pool, set] : retired) vkFreeDescriptorSets(vk_device, draw_set_pools_[pool], 1, &set);
+  retired.clear();
+  // A set no draw used for a while goes, sooner when there are many (each holds 128 descriptors of GPU
+  // memory). It is retired into this slot: the frames that used it are older than this one, so all of them
+  // have finished when the slot comes round again.
+  constexpr size_t kManySets = 3072;
+  const bool many = draw_sets_.size() > kManySets;
+  if (!many && swaps_ - draw_sets_swept_ < 60) return;
+  draw_sets_swept_ = swaps_;
+  const uint64_t idle = many ? 2 : 120;
+  for (auto it = draw_sets_.begin(); it != draw_sets_.end();) {
+    if (swaps_ - it->second.used_swap > idle) {
+      retired.emplace_back(it->second.pool, it->second.set);
+      it = draw_sets_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
+bool GpuBackend::DrawTextureSetCurrent(const DrawTextureKey& key, uint64_t made_at) const {
+  if (made_at == heap_clock_) return true;  // nothing written since
+  constexpr uint32_t n = spirv::kPerDrawTextureSlots;
+  for (uint32_t k = 0; k < 4; ++k) {
+    const uint64_t* stamps = heap_stamps_.data() + kHeapBase[k];
+    // Element 0 stands in for every empty slot: looked at once.
+    if (stamps[0] > made_at) return false;
+    for (uint32_t i = 0; i < n; ++i) {
+      const uint16_t element = key.index[k * n + i];
+      if (element && stamps[element] > made_at) return false;
+    }
+  }
+  return true;
+}
+
+bool GpuBackend::AllocateDrawTextureSet(VkDescriptorSet* set, uint32_t* pool) {
+  VkDevice vk_device = static_cast<VulkanDevice*>(device_)->vk;
+  VkDescriptorSetAllocateInfo allocate = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+  allocate.descriptorSetCount = 1;
+  allocate.pSetLayouts = &draw_set_layout_;
+  // The pool that gave the last set first, then the others (freed sets leave room in any of them).
+  const uint32_t pools = uint32_t(draw_set_pools_.size());
+  for (uint32_t tried = 0; tried < pools; ++tried) {
+    const uint32_t at = (draw_set_pool_ + tried) % pools;
+    allocate.descriptorPool = draw_set_pools_[at];
+    const VkResult result = vkAllocateDescriptorSets(vk_device, &allocate, set);
+    if (result == VK_SUCCESS) {
+      draw_set_pool_ = at;
+      *pool = at;
+      return true;
+    }
+    if (result != VK_ERROR_OUT_OF_POOL_MEMORY && result != VK_ERROR_FRAGMENTED_POOL) return false;
+  }
+  // All full: another pool.
+  constexpr uint32_t n = spirv::kPerDrawTextureSlots;
+  constexpr uint32_t kSetsPerPool = 512;
+  const VkDescriptorPoolSize sizes_of_pool[2] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 3 * n * kSetsPerPool},
+                                                 {VK_DESCRIPTOR_TYPE_SAMPLER, n * kSetsPerPool}};
+  VkDescriptorPoolCreateInfo pool_info = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+  pool_info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+  pool_info.maxSets = kSetsPerPool;
+  pool_info.poolSizeCount = 2;
+  pool_info.pPoolSizes = sizes_of_pool;
+  VkDescriptorPool made = VK_NULL_HANDLE;
+  if (vkCreateDescriptorPool(vk_device, &pool_info, nullptr, &made) != VK_SUCCESS) return false;
+  draw_set_pools_.push_back(made);
+  draw_set_pool_ = pools;
+  allocate.descriptorPool = made;
+  if (vkAllocateDescriptorSets(vk_device, &allocate, set) != VK_SUCCESS) return false;
+  *pool = pools;
+  return true;
 }
 
 VkDescriptorSet GpuBackend::DrawTextureSet(const uint32_t* textures_2d, const uint32_t* textures_3d,
                                            const uint32_t* cubes, const uint32_t* samplers) {
   constexpr uint32_t n = spirv::kPerDrawTextureSlots;
-  DrawTextureSets& sets = draw_texture_sets_[slot_];
-  if (sets.epoch != heap_epoch_) {
-    sets.cache.clear();
-    sets.epoch = heap_epoch_;
-  }
   const uint32_t* kinds[4] = {textures_2d, textures_3d, cubes, samplers};
   constexpr uint32_t sizes[4] = {kMaxTextures2D, kMaxTextures3D, kMaxTexturesCube, kMaxSamplers};
   DrawTextureKey key;
   for (uint32_t k = 0; k < 4; ++k) {
     for (uint32_t i = 0; i < n; ++i) key.index[k * n + i] = uint16_t(kinds[k][i] < sizes[k] ? kinds[k][i] : 0);
   }
-  const auto [it, inserted] = sets.cache.try_emplace(key, VK_NULL_HANDLE);
-  if (!inserted) return it->second;
-
-  VkDevice vk_device = static_cast<VulkanDevice*>(device_)->vk;
-  VkDescriptorSet set = VK_NULL_HANDLE;
-  for (;;) {
-    if (sets.current == sets.pools.size()) {
-      // A pool holds a few hundred draws' sets; a frame that needs more takes another.
-      constexpr uint32_t kSetsPerPool = 512;
-      const VkDescriptorPoolSize sizes_of_pool[2] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 3 * n * kSetsPerPool},
-                                                     {VK_DESCRIPTOR_TYPE_SAMPLER, n * kSetsPerPool}};
-      VkDescriptorPoolCreateInfo pool_info = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-      pool_info.maxSets = kSetsPerPool;
-      pool_info.poolSizeCount = 2;
-      pool_info.pPoolSizes = sizes_of_pool;
-      VkDescriptorPool pool = VK_NULL_HANDLE;
-      if (vkCreateDescriptorPool(vk_device, &pool_info, nullptr, &pool) != VK_SUCCESS) {
-        sets.cache.erase(it);
-        return VK_NULL_HANDLE;
-      }
-      sets.pools.push_back(pool);
+  const auto [it, inserted] = draw_sets_.try_emplace(key);
+  DrawTextureSetEntry& entry = it->second;
+  if (!inserted) {
+    if (DrawTextureSetCurrent(it->first, entry.made_at)) {
+      entry.used_swap = swaps_;
+      return entry.set;
     }
-    VkDescriptorSetAllocateInfo allocate = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    allocate.descriptorPool = sets.pools[sets.current];
-    allocate.descriptorSetCount = 1;
-    allocate.pSetLayouts = &draw_set_layout_;
-    const VkResult result = vkAllocateDescriptorSets(vk_device, &allocate, &set);
-    if (result == VK_SUCCESS) break;
-    if (result != VK_ERROR_OUT_OF_POOL_MEMORY && result != VK_ERROR_FRAGMENTED_POOL) {
-      sets.cache.erase(it);
-      return VK_NULL_HANDLE;
-    }
-    ++sets.current;
+    // A heap element it copied was written since: made again, the old one freed once no frame can use it.
+    draw_sets_retired_[slot_].emplace_back(entry.pool, entry.set);
+    entry.set = VK_NULL_HANDLE;
   }
+
+  VkDescriptorSet set = VK_NULL_HANDLE;
+  uint32_t pool = 0;
+  if (!AllocateDrawTextureSet(&set, &pool)) {
+    draw_sets_.erase(it);
+    return VK_NULL_HANDLE;
+  }
+  VkDevice vk_device = static_cast<VulkanDevice*>(device_)->vk;
   const VkDescriptorSet heaps[4] = {
       static_cast<VulkanDescriptorSet*>(set_2d_.get())->vk, static_cast<VulkanDescriptorSet*>(set_3d_.get())->vk,
       static_cast<VulkanDescriptorSet*>(set_cube_.get())->vk, static_cast<VulkanDescriptorSet*>(set_samplers_.get())->vk};
@@ -484,8 +533,7 @@ VkDescriptorSet GpuBackend::DrawTextureSet(const uint32_t* textures_2d, const ui
     }
   }
   vkUpdateDescriptorSets(vk_device, 0, nullptr, 4 * n, copies);
-  ++sets.built;
-  it->second = set;
+  entry = {set, pool, heap_clock_, swaps_};
   return set;
 }
 

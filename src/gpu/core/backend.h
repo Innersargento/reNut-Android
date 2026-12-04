@@ -145,8 +145,20 @@ class GpuBackend final {
   uint32_t ConstantSet() const {
     return per_draw_textures_ ? spirv::kPerDrawConstantSet : spirv::kCompiledConstantSet;
   }
-  // Bumped by every write into a heap: a set copied before it may hold what an index used to be.
-  uint64_t heap_epoch_ = 0;
+  // The heaps' elements (2D, 3D, cube, samplers, in that order) as one run, for the write stamps below.
+  static constexpr uint32_t kHeapBase[4] = {0, kMaxTextures2D, kMaxTextures2D + kMaxTextures3D,
+                                            kMaxTextures2D + kMaxTextures3D + kMaxTexturesCube};
+  static constexpr uint32_t kHeapElements = kHeapBase[3] + kMaxSamplers;
+  enum HeapKind : uint32_t { kHeap2D = 0, kHeap3D = 1, kHeapCube = 2, kHeapSamplers = 3 };
+  // Every write into a heap element takes the next value of the clock as the element's stamp. A draw set is
+  // a copy of heap elements made at some clock value: it still holds what they hold while none of them has a
+  // later stamp.
+  uint64_t heap_clock_ = 0;
+  std::array<uint64_t, kHeapElements> heap_stamps_{};
+  void NoteHeapWrite(HeapKind kind, uint32_t index) {
+    const uint32_t end = kind == kHeapSamplers ? kHeapElements : kHeapBase[kind + 1];
+    if (kHeapBase[kind] + index < end) heap_stamps_[kHeapBase[kind] + index] = ++heap_clock_;
+  }
   VkDescriptorSetLayout draw_set_layout_ = VK_NULL_HANDLE;
   struct DrawTextureKey {
     uint16_t index[4 * spirv::kPerDrawTextureSlots];
@@ -155,19 +167,29 @@ class GpuBackend final {
   struct DrawTextureKeyHash {
     size_t operator()(const DrawTextureKey& key) const { return size_t(XXH3_64bits(key.index, sizeof(key.index))); }
   };
-  // One frame in flight's sets, freed together once its fence has passed (ResetDrawTextureSets). Draws that
-  // name the same textures share one, until a heap write.
-  struct DrawTextureSets {
-    std::vector<VkDescriptorPool> pools;
-    size_t current = 0;
-    std::unordered_map<DrawTextureKey, VkDescriptorSet, DrawTextureKeyHash> cache;
-    uint64_t epoch = 0;
-    uint64_t built = 0;
+  // The draw sets, kept from frame to frame: a scene names the same textures frame after frame, and
+  // building a set copies 4 x 32 descriptors (most of the command thread on Turnip when the sets lived one
+  // frame). A set whose elements were written since it was made is made again; one no draw used for a while
+  // goes. Either way it is freed only once the frames that could have used it have finished.
+  struct DrawTextureSetEntry {
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    uint32_t pool = 0;
+    uint64_t made_at = 0;    // heap_clock_ when its descriptors were copied
+    uint64_t used_swap = 0;  // swaps_ at its last use
   };
-  std::array<DrawTextureSets, kPlumeFramesInFlight> draw_texture_sets_;
+  std::unordered_map<DrawTextureKey, DrawTextureSetEntry, DrawTextureKeyHash> draw_sets_;
+  std::vector<VkDescriptorPool> draw_set_pools_;  // made with FREE_DESCRIPTOR_SET
+  uint32_t draw_set_pool_ = 0;                    // where the next set is asked for first
+  // Sets out of draw_sets_ during the frame of each slot, freed when the slot comes round (its fence passed).
+  std::array<std::vector<std::pair<uint32_t, VkDescriptorSet>>, kPlumeFramesInFlight> draw_sets_retired_;
+  uint64_t draw_sets_swept_ = 0;
+  bool DrawTextureSetCurrent(const DrawTextureKey& key, uint64_t made_at) const;
+  bool AllocateDrawTextureSet(VkDescriptorSet* set, uint32_t* pool);
   // The set of a draw whose fetch slots hold these heap indices (32 of each); null if none could be made.
   VkDescriptorSet DrawTextureSet(const uint32_t* textures_2d, const uint32_t* textures_3d, const uint32_t* cubes,
                                  const uint32_t* samplers);
+  // At the start of the frame of `slot`: frees the sets retired the last time it was used, and now and then
+  // retires those no draw has used lately.
   void ResetDrawTextureSets(uint32_t slot);
   void DestroyDrawTextureSets();
   bool trail_device_default_ = false;
@@ -368,7 +390,7 @@ inline void Targets::SetTexture2D(uint32_t index, const RenderTexture* texture, 
     written = {texture, view};
     ++backend.recorder.descriptor_writes_;
     backend.set_2d_->setTexture(index, texture, RenderTextureLayout::SHADER_READ, view);
-    ++backend.heap_epoch_;
+    backend.NoteHeapWrite(GpuBackend::kHeap2D, index);
   }
 
 inline uint32_t Textures::Allocate3DDescriptor() {
