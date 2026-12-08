@@ -12,7 +12,9 @@ extern const uint32_t k_present_frag[216];  // present.frag
 extern const uint32_t k_present_vert[350];  // present.vert
 extern const uint32_t k_rect_list_geom[3171];  // rect_list.geom
 extern const uint32_t k_rect_list_position_geom[3096];  // rect_list_position.geom
-extern const uint32_t k_sgsr2_convert_comp[2574];  // sgsr2_convert.comp
+extern const uint32_t k_sgsr2_convert_comp[2644];  // sgsr2_convert.comp
 extern const uint32_t k_sgsr2_depth_comp[1769];  // sgsr2_depth.comp
-extern const uint32_t k_sgsr2_upscale_comp[7299];  // sgsr2_upscale.comp
-extern const uint32_t k_sgsr2_upscale_rgba8_comp[7312];  // sgsr2_upscale.comp (-DOUT_RGBA8)
+extern const uint32_t k_sgsr2_motion_frag[400];  // sgsr2_motion.frag
+extern const uint32_t k_sgsr2_motion_vert[866];  // sgsr2_motion.vert
+extern const uint32_t k_sgsr2_upscale_comp[7383];  // sgsr2_upscale.comp
+extern const uint32_t k_sgsr2_upscale_rgba8_comp[7396];  // sgsr2_upscale.comp (-DOUT_RGBA8)

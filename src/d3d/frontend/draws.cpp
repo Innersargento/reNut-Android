@@ -591,4 +591,14 @@ void RecordSceneCamera(uint8_t* base, const uint32_t* job_camera) {
   for (uint32_t i = 0; i < 16; ++i) list.words.push_back(U32(base, projection + i * 4));
 }
 
+void RecordObjectMotion(uint8_t* base, uint32_t dev, uint64_t key, uint32_t world_va) {
+  if (!dev || !world_va) return;
+  auto lock = LockUnlessOwn(dev);
+  List& list = Current(dev);
+  list.words.push_back(kOpUpscaleMotion);
+  list.words.push_back(uint32_t(key));
+  list.words.push_back(uint32_t(key >> 32));
+  for (uint32_t i = 0; i < 16; ++i) list.words.push_back(U32(base, world_va + i * 4));
+}
+
 }  // namespace renut::native_d3d

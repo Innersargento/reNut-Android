@@ -82,6 +82,8 @@ void main() {
 
   // The colour in YCoCg, after a reversible tone map.
   vec3 Colorrgb = texelFetch(InputColor, ivec2(InputPos), 0).xyz;
+  if (any(isnan(Colorrgb)) || any(isinf(Colorrgb))) Colorrgb = vec3(0.0);
+  Colorrgb = max(Colorrgb, vec3(0.0));
   const float ColorMax = max(max(Colorrgb.x, Colorrgb.y), Colorrgb.z) + Exposure_co_rcp;
   Colorrgb /= vec3(ColorMax);
 

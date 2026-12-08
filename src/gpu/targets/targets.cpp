@@ -210,6 +210,7 @@ void Targets::StartList() {
 // A full drain: the slice cannot be rewritten while any frame still reads it.
 void Targets::Flush() {
   backend.recorder.FlushDeferred();
+  backend.upscale.ClearDynamicDraws();
   if (!backend.recorder.list_open_) return;
   backend.recorder.L()->end();
   backend.recorder.list_open_ = false;

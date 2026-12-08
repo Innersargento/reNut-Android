@@ -65,9 +65,13 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
                                       IndexBufferInfo* index_buffer_info, bool) {
   struct InDraw {
     bool& flag;
-    explicit InDraw(bool& f) : flag(f) { flag = true; }
-    ~InDraw() { flag = false; }
-  } in_draw(in_issue_draw_);
+    Upscale& upscale;
+    InDraw(bool& f, Upscale& u) : flag(f), upscale(u) { flag = true; }
+    ~InDraw() {
+      flag = false;
+      upscale.ClearPendingObject();
+    }
+  } in_draw(in_issue_draw_, backend.upscale);
   if (g_predict.queued.load(std::memory_order_relaxed)) backend.pipelines.PredictPipelines();
   const DrawState& regs = backend.state_;
   const auto edram_mode = xenos::EDRAMMode(backend.lists.draw_mode_);
@@ -2063,6 +2067,21 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     pk.count = draw_count;
     pk.first = uint32_t(index_offset / index_size);
     pk.base_vertex = base_vertex;
+    if (extent && extent->upscale_scene && vte.vport_x_scale_ena && backend.upscale.HasPendingObject() &&
+        !patch_list && !point_list && !rect_list && !quad_list && topology == RenderPrimitiveTopology::TRIANGLE_LIST &&
+        vs->compiled && index_buffer) {
+      for (const LiveElement& e : vs->elements) {
+        if (e.usage != 0 || e.usage_index != 0 || !e.stride || e.slot >= slot_buffers.size() ||
+            !slot_buffers[e.slot] || !slot_sizes[e.slot]) {
+          continue;
+        }
+        if (e.format == 32 || e.format == 57 || e.format == 38) {
+          backend.upscale.NoteDynamicDraw(slot_buffers[e.slot], slot_offsets[e.slot] + e.offset, e.stride, e.format,
+                                          index_buffer, pk.index_format, pk.count, pk.first, pk.base_vertex);
+          break;
+        }
+      }
+    }
   } else if (adaptive) {
     pk.kind = DrawPacket::Kind::kPatchIndirect;
     pk.index_buffer = adaptive_draw.buffer;

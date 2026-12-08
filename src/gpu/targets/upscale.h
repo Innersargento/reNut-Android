@@ -1,5 +1,9 @@
 #pragma once
 // GPU backend subsystem Upscale: Snapdragon Game Super Resolution 2 on the scene. See upscale.cpp.
+#include <array>
+#include <unordered_map>
+#include <vector>
+
 #include "gpu/core/types.h"
 
 namespace renut::gpu {
@@ -13,6 +17,14 @@ struct Upscale {
   // kOpUpscaleScene (the scene's end, guest/game_fixes.cpp): the camera the scene before it was drawn with. Arms
   // the resolves that follow (the scene's depth, then its colour).
   void NativeSceneCamera(const uint32_t* w);
+  // kOpUpscaleMotion (guest/draw_bind.cpp): rigid object transform for the draw that follows.
+  void SetPendingObject(const uint32_t* w);
+  bool HasPendingObject() const { return pending_object_valid_; }
+  void ClearPendingObject() { pending_object_valid_ = false; }
+  void NoteDynamicDraw(RenderBuffer* vertex_buffer, uint64_t vertex_offset, uint32_t vertex_stride,
+                       uint32_t vertex_format, RenderBuffer* index_buffer, RenderFormat index_format,
+                       uint32_t index_count, uint32_t first_index, int32_t base_vertex);
+  void ClearDynamicDraws() { dynamic_draws_.clear(); }
   // A depth resolve from the scene drawn smaller: the one the armed colour resolve takes its depth from.
   void NoteDepthResolve(const Target& source, uint32_t address, RenderFormat format);
   // The colour resolve the armed record stands for: from the scene's colour drawn smaller, into a texture at the
@@ -39,6 +51,22 @@ struct Upscale {
   bool EnsureImages(uint32_t render_w, uint32_t render_h, uint32_t display_w, uint32_t display_h,
                     RenderFormat input_format, uint32_t input_samples);
   void NextJitter(uint32_t render_w, uint32_t display_w);
+  VkPipeline MotionPipeline(uint32_t vertex_format, uint32_t stride);
+  void RenderDynamicMotion(Resolved& depth, uint32_t w, uint32_t h);
+
+  struct DynamicDraw {
+    RenderBuffer* vertex_buffer = nullptr;
+    uint64_t vertex_offset = 0;
+    uint32_t vertex_stride = 0;
+    uint32_t vertex_format = 0;
+    RenderBuffer* index_buffer = nullptr;
+    RenderFormat index_format = RenderFormat::R16_UINT;
+    uint32_t index_count = 0;
+    uint32_t first_index = 0;
+    int32_t base_vertex = 0;
+    float curr_world[16] = {};
+    float prev_world[16] = {};
+  };
 
   // The record's camera, waiting for its colour resolve.
   bool armed_ = false;
@@ -59,16 +87,28 @@ struct Upscale {
   // Pipelines (one convert, an upscale per output format), their layouts and samplers.
   bool failed_ = false;
   VkShaderModule convert_module_ = VK_NULL_HANDLE, upscale_module_[2] = {}, depth_module_ = VK_NULL_HANDLE;
+  VkShaderModule motion_vert_module_ = VK_NULL_HANDLE, motion_frag_module_ = VK_NULL_HANDLE;
   VkDescriptorSetLayout convert_set_layout_ = VK_NULL_HANDLE, upscale_set_layout_ = VK_NULL_HANDLE,
-                        depth_set_layout_ = VK_NULL_HANDLE;
-  VkPipelineLayout convert_layout_ = VK_NULL_HANDLE, upscale_layout_ = VK_NULL_HANDLE, depth_layout_ = VK_NULL_HANDLE;
+                        depth_set_layout_ = VK_NULL_HANDLE, motion_set_layout_ = VK_NULL_HANDLE;
+  VkPipelineLayout convert_layout_ = VK_NULL_HANDLE, upscale_layout_ = VK_NULL_HANDLE,
+                   depth_layout_ = VK_NULL_HANDLE, motion_layout_ = VK_NULL_HANDLE;
   VkPipeline convert_pipeline_ = VK_NULL_HANDLE, upscale_pipeline_[2] = {};  // [0] RGBA16F, [1] RGBA8
   VkPipeline depth_pipeline_ = VK_NULL_HANDLE;
+  VkRenderPass motion_render_pass_ = VK_NULL_HANDLE;
+  VkFramebuffer motion_framebuffer_ = VK_NULL_HANDLE;
+  std::unordered_map<uint64_t, VkPipeline> motion_pipelines_;
   VkSampler nearest_ = VK_NULL_HANDLE, linear_ = VK_NULL_HANDLE;
-  // Three sets a run (convert, upscale, depth).
-  static constexpr uint32_t kSetsPerSlot = 9;
+  // Four sets a run (convert, dynamic motion, upscale, depth).
+  static constexpr uint32_t kSetsPerSlot = 12;
   VkDescriptorPool pool_[kPlumeFramesInFlight] = {};
   uint32_t pool_used_[kPlumeFramesInFlight] = {};
+  // Per-object transforms tracked across consecutive scenes for rigid dynamic motion vectors.
+  bool pending_object_valid_ = false;
+  uint64_t pending_object_key_ = 0;
+  float pending_object_world_[16] = {};
+  std::unordered_map<uint64_t, std::array<float, 16>> prev_objects_;
+  std::unordered_map<uint64_t, std::array<float, 16>> curr_objects_;
+  std::vector<DynamicDraw> dynamic_draws_;
   // The images: motion and depth clip, colour as YCoCg (render size), the two histories (display size), and the
   // scene's samples averaged when it is multisampled.
   std::unique_ptr<RenderTexture> motion_, ycocg_, history_[2], averaged_;

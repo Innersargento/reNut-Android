@@ -91,6 +91,19 @@ struct Params {
 };
 static_assert(sizeof(Params) == 112);
 
+struct MotionPush {
+  float curr_wvp[16];
+  float prev_wvp[16];
+};
+static_assert(sizeof(MotionPush) == 128);
+
+bool MatrixChanged(const float* a, const float* b) {
+  for (int i = 0; i < 16; ++i) {
+    if (std::fabs(a[i] - b[i]) > 1e-5f) return true;
+  }
+  return false;
+}
+
 // The camera moved further than a frame of play moves it: a cut, a respawn, a teleport.
 constexpr float kCutDistance = 5.f;
 constexpr float kCutCosine = 0.866f;  // 30 degrees
@@ -117,6 +130,41 @@ void Upscale::NativeSceneCamera(const uint32_t* w) {
   drawn_jitter_x_ = jitter_x_;
   drawn_jitter_y_ = jitter_y_;
   armed_ = true;
+}
+
+void Upscale::SetPendingObject(const uint32_t* w) {
+  if (!backend.targets.upscale_ || failed_) {
+    pending_object_valid_ = false;
+    return;
+  }
+  pending_object_key_ = uint64_t(w[1]) | (uint64_t(w[2]) << 32);
+  std::memcpy(pending_object_world_, w + 3, sizeof(pending_object_world_));
+  pending_object_valid_ = true;
+}
+
+void Upscale::NoteDynamicDraw(RenderBuffer* vertex_buffer, uint64_t vertex_offset, uint32_t vertex_stride,
+                              uint32_t vertex_format, RenderBuffer* index_buffer, RenderFormat index_format,
+                              uint32_t index_count, uint32_t first_index, int32_t base_vertex) {
+  if (!pending_object_valid_ || !vertex_buffer || !index_buffer || !index_count) return;
+  std::array<float, 16> curr;
+  std::memcpy(curr.data(), pending_object_world_, sizeof(pending_object_world_));
+  curr_objects_[pending_object_key_] = curr;
+  auto it = prev_objects_.find(pending_object_key_);
+  if (it == prev_objects_.end() || !MatrixChanged(curr.data(), it->second.data())) return;
+  if (dynamic_draws_.size() >= 1024) return;
+  DynamicDraw d;
+  d.vertex_buffer = vertex_buffer;
+  d.vertex_offset = vertex_offset;
+  d.vertex_stride = vertex_stride;
+  d.vertex_format = vertex_format;
+  d.index_buffer = index_buffer;
+  d.index_format = index_format;
+  d.index_count = index_count;
+  d.first_index = first_index;
+  d.base_vertex = base_vertex;
+  std::memcpy(d.curr_world, curr.data(), sizeof(d.curr_world));
+  std::memcpy(d.prev_world, it->second.data(), sizeof(d.prev_world));
+  dynamic_draws_.push_back(d);
 }
 
 void Upscale::NoteDepthResolve(const Target& source, uint32_t address, RenderFormat format) {
@@ -169,10 +217,11 @@ void Upscale::DisplayDepth(Resolved& depth, RenderTexture* low_color, Resolved& 
     writes[i].pImageInfo = &images[i];
   }
   vkUpdateDescriptorSets(vk_device, 4, writes, 0, nullptr);
-  // The upscaled colour was just written by the upscale pass; the smaller depth and colour are already read.
+  // The upscaled colour was just written by the upscale pass (compute) and is read by both DisplayDepth (compute)
+  // and the game's post-processing/bloom bright pass (graphics/fragment), so synchronize both stages.
   const RenderTextureBarrier before[2] = {RenderTextureBarrier(dest.texture.get(), RenderTextureLayout::SHADER_READ),
                                           RenderTextureBarrier(full.texture.get(), RenderTextureLayout::GENERAL)};
-  backend.recorder.L()->barriers(RenderBarrierStage::COMPUTE, before, 2);
+  backend.recorder.L()->barriers(RenderBarrierStage::GRAPHICS | RenderBarrierStage::COMPUTE, before, 2);
   dest.layout = RenderTextureLayout::SHADER_READ;
   full.layout = RenderTextureLayout::GENERAL;
   VkCommandBuffer cb = static_cast<VulkanCommandList*>(backend.recorder.L())->vk;
@@ -180,7 +229,9 @@ void Upscale::DisplayDepth(Resolved& depth, RenderTexture* low_color, Resolved& 
   vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, depth_layout_, 0, 1, &set, 0, nullptr);
   vkCmdPushConstants(cb, depth_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, params_size, params);
   vkCmdDispatch(cb, (display_w + 7) / 8, (display_h + 7) / 8, 1);
-  backend.targets.Transition(full.texture.get(), full.layout, RenderTextureLayout::SHADER_READ);
+  const RenderTextureBarrier after_depth = RenderTextureBarrier(full.texture.get(), RenderTextureLayout::SHADER_READ);
+  backend.recorder.L()->barriers(RenderBarrierStage::GRAPHICS | RenderBarrierStage::COMPUTE, after_depth);
+  full.layout = RenderTextureLayout::SHADER_READ;
   full.scale = backend.targets.target_scale_;
   ++full.generation;
   if (full.descriptor) backend.targets.SetTexture2D(full.descriptor, full.texture.get());
@@ -209,17 +260,20 @@ bool Upscale::CreatePipelines() {
   };
   if (!module(k_sgsr2_convert_comp, sizeof(k_sgsr2_convert_comp), convert_module_) ||
       !module(k_sgsr2_depth_comp, sizeof(k_sgsr2_depth_comp), depth_module_) ||
+      !module(k_sgsr2_motion_vert, sizeof(k_sgsr2_motion_vert), motion_vert_module_) ||
+      !module(k_sgsr2_motion_frag, sizeof(k_sgsr2_motion_frag), motion_frag_module_) ||
       !module(k_sgsr2_upscale_comp, sizeof(k_sgsr2_upscale_comp), upscale_module_[0]) ||
       !module(k_sgsr2_upscale_rgba8_comp, sizeof(k_sgsr2_upscale_rgba8_comp), upscale_module_[1])) {
     return false;
   }
-  auto set_layout = [&](const VkDescriptorType* types, uint32_t count, VkDescriptorSetLayout& out) {
+  auto set_layout = [&](const VkDescriptorType* types, uint32_t count, VkShaderStageFlags stage,
+                        VkDescriptorSetLayout& out) {
     VkDescriptorSetLayoutBinding bindings[6] = {};
     for (uint32_t i = 0; i < count; ++i) {
       bindings[i].binding = i;
       bindings[i].descriptorType = types[i];
       bindings[i].descriptorCount = 1;
-      bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+      bindings[i].stageFlags = stage;
     }
     VkDescriptorSetLayoutCreateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     info.bindingCount = count;
@@ -231,12 +285,16 @@ bool Upscale::CreatePipelines() {
   const VkDescriptorType convert_types[4] = {kSampled, kSampled, kStorage, kStorage};
   const VkDescriptorType upscale_types[6] = {kSampled, kSampled, kSampled, kSampled, kStorage, kStorage};
   const VkDescriptorType depth_types[4] = {kSampled, kSampled, kSampled, kStorage};
-  if (!set_layout(convert_types, 4, convert_set_layout_) || !set_layout(upscale_types, 6, upscale_set_layout_) ||
-      !set_layout(depth_types, 4, depth_set_layout_)) {
+  const VkDescriptorType motion_types[1] = {kSampled};
+  if (!set_layout(convert_types, 4, VK_SHADER_STAGE_COMPUTE_BIT, convert_set_layout_) ||
+      !set_layout(upscale_types, 6, VK_SHADER_STAGE_COMPUTE_BIT, upscale_set_layout_) ||
+      !set_layout(depth_types, 4, VK_SHADER_STAGE_COMPUTE_BIT, depth_set_layout_) ||
+      !set_layout(motion_types, 1, VK_SHADER_STAGE_FRAGMENT_BIT, motion_set_layout_)) {
     return false;
   }
-  auto pipeline_layout = [&](VkDescriptorSetLayout set, VkPipelineLayout& out) {
-    VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Params)};
+  auto pipeline_layout = [&](VkDescriptorSetLayout set, VkShaderStageFlags push_stage, uint32_t push_size,
+                             VkPipelineLayout& out) {
+    VkPushConstantRange range = {push_stage, 0, push_size};
     VkPipelineLayoutCreateInfo info = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     info.setLayoutCount = 1;
     info.pSetLayouts = &set;
@@ -244,9 +302,42 @@ bool Upscale::CreatePipelines() {
     info.pPushConstantRanges = &range;
     return vkCreatePipelineLayout(vk_device, &info, nullptr, &out) == VK_SUCCESS;
   };
-  if (!pipeline_layout(convert_set_layout_, convert_layout_) || !pipeline_layout(upscale_set_layout_, upscale_layout_) ||
-      !pipeline_layout(depth_set_layout_, depth_layout_)) {
+  if (!pipeline_layout(convert_set_layout_, VK_SHADER_STAGE_COMPUTE_BIT, sizeof(Params), convert_layout_) ||
+      !pipeline_layout(upscale_set_layout_, VK_SHADER_STAGE_COMPUTE_BIT, sizeof(Params), upscale_layout_) ||
+      !pipeline_layout(depth_set_layout_, VK_SHADER_STAGE_COMPUTE_BIT, sizeof(Params), depth_layout_) ||
+      !pipeline_layout(motion_set_layout_, VK_SHADER_STAGE_VERTEX_BIT, sizeof(MotionPush), motion_layout_)) {
     return false;
+  }
+  {
+    VkAttachmentDescription att = {};
+    att.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    att.samples = VK_SAMPLE_COUNT_1_BIT;
+    att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    att.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    att.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+    VkAttachmentReference ref = {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription subpass = {};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = 1;
+    subpass.pColorAttachments = &ref;
+    VkSubpassDependency dep = {};
+    dep.srcSubpass = 0;
+    dep.dstSubpass = VK_SUBPASS_EXTERNAL;
+    dep.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dep.dstStageMask = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    dep.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    dep.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    VkRenderPassCreateInfo rp = {VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    rp.attachmentCount = 1;
+    rp.pAttachments = &att;
+    rp.subpassCount = 1;
+    rp.pSubpasses = &subpass;
+    rp.dependencyCount = 1;
+    rp.pDependencies = &dep;
+    if (vkCreateRenderPass(vk_device, &rp, nullptr, &motion_render_pass_) != VK_SUCCESS) return false;
   }
   auto pipeline = [&](VkShaderModule shader, VkPipelineLayout layout, VkPipeline& out) {
     VkComputePipelineCreateInfo info = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
@@ -275,8 +366,8 @@ bool Upscale::CreatePipelines() {
     return vkCreateSampler(vk_device, &info, nullptr, &out) == VK_SUCCESS;
   };
   if (!sampler(VK_FILTER_NEAREST, nearest_) || !sampler(VK_FILTER_LINEAR, linear_)) return false;
-  // Per run: 2 + 4 + 3 sampled, 2 + 2 + 1 storage, in three sets.
-  const VkDescriptorPoolSize sizes[2] = {{kSampled, 3 * kSetsPerSlot}, {kStorage, 5 * kSetsPerSlot / 3}};
+  // Per run: 2 + 1 + 4 + 3 sampled, 2 + 2 + 1 storage, in four sets.
+  const VkDescriptorPoolSize sizes[2] = {{kSampled, 10 * (kSetsPerSlot / 4)}, {kStorage, 5 * (kSetsPerSlot / 4)}};
   for (uint32_t i = 0; i < kPlumeFramesInFlight; ++i) {
     VkDescriptorPoolCreateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     info.maxSets = kSetsPerSlot;
@@ -309,14 +400,21 @@ bool Upscale::EnsureImages(uint32_t render_w, uint32_t render_h, uint32_t displa
   if (motion_ && render_w == render_w_ && render_h == render_h_ && display_w == display_w_ && display_h == display_h_) {
     return true;
   }
+  if (motion_framebuffer_ != VK_NULL_HANDLE) {
+    if (auto* renderer = PlumeRenderer::Get()) renderer->WaitForAllSlots();
+    vkDestroyFramebuffer(static_cast<VulkanDevice*>(backend.device_)->vk, motion_framebuffer_, nullptr);
+    motion_framebuffer_ = VK_NULL_HANDLE;
+  }
   retire(motion_);
   retire(ycocg_);
   retire(history_[0]);
   retire(history_[1]);
   render_w_ = render_w, render_h_ = render_h, display_w_ = display_w, display_h_ = display_h;
   const auto storage = RenderTextureFlag::STORAGE;
-  motion_ = backend.device_->createTexture(
-      RenderTextureDesc::Texture2D(render_w, render_h, 1, RenderFormat::R16G16B16A16_FLOAT, storage));
+  RenderTextureDesc motion_desc =
+      RenderTextureDesc::ColorTarget(render_w, render_h, RenderFormat::R16G16B16A16_FLOAT);
+  motion_desc.flags |= RenderTextureFlag::STORAGE;
+  motion_ = backend.device_->createTexture(motion_desc);
   ycocg_ = backend.device_->createTexture(RenderTextureDesc::Texture2D(render_w, render_h, 1, RenderFormat::R32_UINT, storage));
   for (auto& history : history_) {
     history = backend.device_->createTexture(
@@ -325,6 +423,20 @@ bool Upscale::EnsureImages(uint32_t render_w, uint32_t render_h, uint32_t displa
   if (!motion_ || !ycocg_ || !history_[0] || !history_[1]) {
     motion_.reset();
     return false;
+  }
+  {
+    VkImageView att = static_cast<VulkanTexture*>(motion_.get())->imageView;
+    VkFramebufferCreateInfo fb = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+    fb.renderPass = motion_render_pass_;
+    fb.attachmentCount = 1;
+    fb.pAttachments = &att;
+    fb.width = render_w;
+    fb.height = render_h;
+    fb.layers = 1;
+    if (vkCreateFramebuffer(static_cast<VulkanDevice*>(backend.device_)->vk, &fb, nullptr, &motion_framebuffer_) !=
+        VK_SUCCESS) {
+      motion_framebuffer_ = VK_NULL_HANDLE;
+    }
   }
   // The histories start black, with nothing in their alpha (a NaN there would stay in the picture).
   RenderTextureBarrier to_copy[2] = {RenderTextureBarrier(history_[0].get(), RenderTextureLayout::COPY_DEST),
@@ -340,6 +452,167 @@ bool Upscale::EnsureImages(uint32_t render_w, uint32_t render_h, uint32_t displa
   backend.targets.bound_framebuffer_ = nullptr;
   reset_ = true;
   return true;
+}
+
+VkPipeline Upscale::MotionPipeline(uint32_t vertex_format, uint32_t stride) {
+  const uint64_t key = (uint64_t(vertex_format) << 32) | stride;
+  if (auto it = motion_pipelines_.find(key); it != motion_pipelines_.end()) return it->second;
+  VkFormat vk_format = VK_FORMAT_UNDEFINED;
+  uint32_t swizzle_yxw = 0;
+  if (vertex_format == 32) {
+    vk_format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    swizzle_yxw = 1;
+  } else if (vertex_format == 57) {
+    vk_format = VK_FORMAT_R32G32B32_SFLOAT;
+  } else if (vertex_format == 38) {
+    vk_format = VK_FORMAT_R32G32B32A32_SFLOAT;
+  } else {
+    motion_pipelines_[key] = VK_NULL_HANDLE;
+    return VK_NULL_HANDLE;
+  }
+  VkSpecializationMapEntry spec_entry = {0, 0, sizeof(uint32_t)};
+  VkSpecializationInfo spec_info = {1, &spec_entry, sizeof(uint32_t), &swizzle_yxw};
+  VkPipelineShaderStageCreateInfo stages[2] = {};
+  stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+  stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+  stages[0].module = motion_vert_module_;
+  stages[0].pName = "main";
+  stages[0].pSpecializationInfo = &spec_info;
+  stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+  stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+  stages[1].module = motion_frag_module_;
+  stages[1].pName = "main";
+
+  VkVertexInputBindingDescription binding = {0, stride, VK_VERTEX_INPUT_RATE_VERTEX};
+  VkVertexInputAttributeDescription attr = {0, 0, vk_format, 0};
+  VkPipelineVertexInputStateCreateInfo vi = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+  vi.vertexBindingDescriptionCount = 1;
+  vi.pVertexBindingDescriptions = &binding;
+  vi.vertexAttributeDescriptionCount = 1;
+  vi.pVertexAttributeDescriptions = &attr;
+
+  VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+  ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+
+  VkPipelineViewportStateCreateInfo vp = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+  vp.viewportCount = 1;
+  vp.scissorCount = 1;
+
+  VkPipelineRasterizationStateCreateInfo rs = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+  rs.polygonMode = VK_POLYGON_MODE_FILL;
+  rs.cullMode = VK_CULL_MODE_NONE;
+  rs.frontFace = VK_FRONT_FACE_CLOCKWISE;
+  rs.lineWidth = 1.0f;
+
+  VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+  ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
+  VkPipelineColorBlendAttachmentState cb_att = {};
+  cb_att.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT;
+  VkPipelineColorBlendStateCreateInfo cb_state = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+  cb_state.attachmentCount = 1;
+  cb_state.pAttachments = &cb_att;
+
+  const VkDynamicState dyn_states[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+  VkPipelineDynamicStateCreateInfo dyn = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+  dyn.dynamicStateCount = 2;
+  dyn.pDynamicStates = dyn_states;
+
+  VkGraphicsPipelineCreateInfo info = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+  info.stageCount = 2;
+  info.pStages = stages;
+  info.pVertexInputState = &vi;
+  info.pInputAssemblyState = &ia;
+  info.pViewportState = &vp;
+  info.pRasterizationState = &rs;
+  info.pMultisampleState = &ms;
+  info.pColorBlendState = &cb_state;
+  info.pDynamicState = &dyn;
+  info.layout = motion_layout_;
+  info.renderPass = motion_render_pass_;
+
+  VkPipeline pipe = VK_NULL_HANDLE;
+  if (vkCreateGraphicsPipelines(static_cast<VulkanDevice*>(backend.device_)->vk, VK_NULL_HANDLE, 1, &info, nullptr,
+                                &pipe) != VK_SUCCESS) {
+    pipe = VK_NULL_HANDLE;
+  }
+  motion_pipelines_[key] = pipe;
+  return pipe;
+}
+
+void Upscale::RenderDynamicMotion(Resolved& depth, uint32_t w, uint32_t h) {
+  VkDevice vk_device = static_cast<VulkanDevice*>(backend.device_)->vk;
+  VkDescriptorSet set = VK_NULL_HANDLE;
+  VkDescriptorSetAllocateInfo alloc = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+  alloc.descriptorPool = pool_[backend.slot_];
+  alloc.descriptorSetCount = 1;
+  alloc.pSetLayouts = &motion_set_layout_;
+  if (vkAllocateDescriptorSets(vk_device, &alloc, &set) != VK_SUCCESS) return;
+  ++pool_used_[backend.slot_];
+
+  VkDescriptorImageInfo depth_img = {nearest_, static_cast<VulkanTexture*>(depth.texture.get())->imageView,
+                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  VkWriteDescriptorSet write = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+  write.dstSet = set;
+  write.dstBinding = 0;
+  write.descriptorCount = 1;
+  write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  write.pImageInfo = &depth_img;
+  vkUpdateDescriptorSets(vk_device, 1, &write, 0, nullptr);
+
+  VkCommandBuffer cb = static_cast<VulkanCommandList*>(backend.recorder.L())->vk;
+  VkImageMemoryBarrier to_rt = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  to_rt.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+  to_rt.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  to_rt.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+  to_rt.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  to_rt.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  to_rt.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  to_rt.image = static_cast<VulkanTexture*>(motion_.get())->vk;
+  to_rt.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0,
+                       nullptr, 0, nullptr, 1, &to_rt);
+
+  VkRenderPassBeginInfo rp = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+  rp.renderPass = motion_render_pass_;
+  rp.framebuffer = motion_framebuffer_;
+  rp.renderArea = {{0, 0}, {w, h}};
+  vkCmdBeginRenderPass(cb, &rp, VK_SUBPASS_CONTENTS_INLINE);
+
+  VkViewport viewport = {drawn_jitter_x_, drawn_jitter_y_, float(w), float(h), 0.f, 1.f};
+  VkRect2D scissor = {{0, 0}, {w, h}};
+  vkCmdSetViewport(cb, 0, 1, &viewport);
+  vkCmdSetScissor(cb, 0, 1, &scissor);
+  vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, motion_layout_, 0, 1, &set, 0, nullptr);
+
+  VkPipeline bound_pipe = VK_NULL_HANDLE;
+  for (const DynamicDraw& d : dynamic_draws_) {
+    VkPipeline pipe = MotionPipeline(d.vertex_format, d.vertex_stride);
+    if (pipe == VK_NULL_HANDLE) continue;
+    if (pipe != bound_pipe) {
+      vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+      bound_pipe = pipe;
+    }
+    MotionPush push;
+    Multiply(d.curr_world, view_proj_, push.curr_wvp);
+    Multiply(d.prev_world, prev_view_proj_, push.prev_wvp);
+    vkCmdPushConstants(cb, motion_layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
+    VkBuffer vb = static_cast<VulkanBuffer*>(d.vertex_buffer)->vk;
+    vkCmdBindVertexBuffers(cb, 0, 1, &vb, &d.vertex_offset);
+    VkBuffer ib = static_cast<VulkanBuffer*>(d.index_buffer)->vk;
+    vkCmdBindIndexBuffer(cb, ib, 0, d.index_format == RenderFormat::R32_UINT ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
+    vkCmdDrawIndexed(cb, d.index_count, 1, d.first_index, d.base_vertex, 0);
+  }
+  vkCmdEndRenderPass(cb);
+  // Invalidate cached graphics state disturbed by the raw Vulkan dynamic-motion pass.
+  backend.recorder.bound_pipeline_ = nullptr;
+  backend.recorder.bound_texture_set_ = VK_NULL_HANDLE;
+  std::fill(std::begin(backend.recorder.bound_constant_offsets_),
+            std::end(backend.recorder.bound_constant_offsets_), UINT32_MAX);
+  backend.recorder.viewport_bound_ = backend.recorder.scissor_bound_ = false;
+  backend.targets.state_bound_ = false;
+  backend.targets.bound_vertex_buffers_[0] = {};
+  backend.targets.bound_index_buffer_ = nullptr;
 }
 
 bool Upscale::Run(Target& source, uint32_t w, uint32_t h, Resolved& dest, uint32_t display_w, uint32_t display_h) {
@@ -361,6 +634,8 @@ bool Upscale::Run(Target& source, uint32_t w, uint32_t h, Resolved& dest, uint32
     if (failures_ <= 8) REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume SGSR2 not run: {}", why);
     jitter_x_ = jitter_y_ = 0.f;
     reset_ = true;
+    curr_objects_.clear();
+    dynamic_draws_.clear();
     return false;
   };
   if (!depth) return fail("no depth resolve of the scene before its colour");
@@ -370,7 +645,7 @@ bool Upscale::Run(Target& source, uint32_t w, uint32_t h, Resolved& dest, uint32
     jitter_x_ = jitter_y_ = 0.f;
     return fail("pipelines not made");
   }
-  if (pool_used_[slot] + 3 > kSetsPerSlot) return fail("descriptor sets used up this frame");
+  if (pool_used_[slot] + 4 > kSetsPerSlot) return fail("descriptor sets used up this frame");
   if (!EnsureImages(w, h, display_w, display_h, source.format, source.samples)) return fail("images not made");
 
   // The parameters, and whether the history still stands.
@@ -439,7 +714,7 @@ bool Upscale::Run(Target& source, uint32_t w, uint32_t h, Resolved& dest, uint32
   const VkDescriptorImageInfo upscale_images[6] = {{linear_, view(prev_history), kRead},
                                                    {linear_, view(motion_.get()), kRead},
                                                    {nearest_, view(ycocg_.get()), kRead},
-                                                   {nearest_, view(input), kRead},
+                                                   {linear_, view(input), kRead},
                                                    {VK_NULL_HANDLE, view(history), kGeneral},
                                                    {VK_NULL_HANDLE, view(dest.texture.get()), kGeneral}};
   VkWriteDescriptorSet writes[10] = {};
@@ -464,7 +739,8 @@ bool Upscale::Run(Target& source, uint32_t w, uint32_t h, Resolved& dest, uint32
                                           RenderTextureBarrier(prev_history, RenderTextureLayout::SHADER_READ),
                                           RenderTextureBarrier(history, RenderTextureLayout::GENERAL),
                                           RenderTextureBarrier(dest.texture.get(), RenderTextureLayout::GENERAL)};
-  backend.recorder.L()->barriers(RenderBarrierStage::COMPUTE, before, 7);
+  backend.recorder.L()->barriers(
+      RenderBarrierStage::GRAPHICS | RenderBarrierStage::COMPUTE | RenderBarrierStage::COPY, before, 7);
   if (input == source.texture.get()) source.layout = RenderTextureLayout::SHADER_READ;
   depth->layout = RenderTextureLayout::SHADER_READ;
   dest.layout = RenderTextureLayout::GENERAL;
@@ -475,6 +751,9 @@ bool Upscale::Run(Target& source, uint32_t w, uint32_t h, Resolved& dest, uint32
   vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, convert_layout_, 0, 1, &sets[0], 0, nullptr);
   vkCmdPushConstants(cb, convert_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(params), &params);
   vkCmdDispatch(cb, (w + 7) / 8, (h + 7) / 8, 1);
+  if (!reset && !dynamic_draws_.empty() && motion_framebuffer_ != VK_NULL_HANDLE) {
+    RenderDynamicMotion(*depth, w, h);
+  }
   const RenderTextureBarrier between[2] = {RenderTextureBarrier(motion_.get(), RenderTextureLayout::SHADER_READ),
                                            RenderTextureBarrier(ycocg_.get(), RenderTextureLayout::SHADER_READ)};
   backend.recorder.L()->barriers(RenderBarrierStage::COMPUTE, between, 2);
@@ -484,6 +763,8 @@ bool Upscale::Run(Target& source, uint32_t w, uint32_t h, Resolved& dest, uint32
   vkCmdDispatch(cb, (display_w + 7) / 8, (display_h + 7) / 8, 1);
   // The compute layout's push constants may disturb the graphics ones.
   backend.targets.pushed_constants_[0] = backend.targets.pushed_constants_[1] = backend.targets.pushed_constants_[2] = UINT64_MAX;
+  std::fill(std::begin(backend.recorder.bound_constant_offsets_),
+            std::end(backend.recorder.bound_constant_offsets_), UINT32_MAX);
 
   DisplayDepth(*depth, input, dest, display_w, display_h, &params, sizeof(params));
 
@@ -494,6 +775,9 @@ bool Upscale::Run(Target& source, uint32_t w, uint32_t h, Resolved& dest, uint32
   prev_fov_y_ = fov_y_;
   prev_camera_object_ = camera_object_;
   prev_valid_ = true;
+  prev_objects_.swap(curr_objects_);
+  curr_objects_.clear();
+  dynamic_draws_.clear();
   reset_ = false;
   history_index_ ^= 1;
   last_run_frame_ = backend.swaps_;
@@ -514,22 +798,40 @@ void Upscale::Destroy() {
     pool_[i] = VK_NULL_HANDLE;
     pool_used_[i] = 0;
   }
+  for (auto& [key, pipe] : motion_pipelines_) {
+    if (pipe != VK_NULL_HANDLE) vkDestroyPipeline(vk_device, pipe, nullptr);
+  }
+  motion_pipelines_.clear();
+  if (motion_framebuffer_ != VK_NULL_HANDLE) {
+    vkDestroyFramebuffer(vk_device, motion_framebuffer_, nullptr);
+    motion_framebuffer_ = VK_NULL_HANDLE;
+  }
+  if (motion_render_pass_ != VK_NULL_HANDLE) {
+    vkDestroyRenderPass(vk_device, motion_render_pass_, nullptr);
+    motion_render_pass_ = VK_NULL_HANDLE;
+  }
   for (VkPipeline* pipeline : {&convert_pipeline_, &upscale_pipeline_[0], &upscale_pipeline_[1], &depth_pipeline_}) {
     if (*pipeline != VK_NULL_HANDLE) vkDestroyPipeline(vk_device, *pipeline, nullptr);
     *pipeline = VK_NULL_HANDLE;
   }
-  for (VkPipelineLayout* layout : {&convert_layout_, &upscale_layout_, &depth_layout_}) {
+  for (VkPipelineLayout* layout : {&convert_layout_, &upscale_layout_, &depth_layout_, &motion_layout_}) {
     if (*layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(vk_device, *layout, nullptr);
     *layout = VK_NULL_HANDLE;
   }
-  for (VkDescriptorSetLayout* layout : {&convert_set_layout_, &upscale_set_layout_, &depth_set_layout_}) {
+  for (VkDescriptorSetLayout* layout :
+       {&convert_set_layout_, &upscale_set_layout_, &depth_set_layout_, &motion_set_layout_}) {
     if (*layout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(vk_device, *layout, nullptr);
     *layout = VK_NULL_HANDLE;
   }
-  for (VkShaderModule* shader : {&convert_module_, &upscale_module_[0], &upscale_module_[1], &depth_module_}) {
+  for (VkShaderModule* shader : {&convert_module_, &upscale_module_[0], &upscale_module_[1], &depth_module_,
+                                 &motion_vert_module_, &motion_frag_module_}) {
     if (*shader != VK_NULL_HANDLE) vkDestroyShaderModule(vk_device, *shader, nullptr);
     *shader = VK_NULL_HANDLE;
   }
+  prev_objects_.clear();
+  curr_objects_.clear();
+  dynamic_draws_.clear();
+  pending_object_valid_ = false;
   for (VkSampler* sampler : {&nearest_, &linear_}) {
     if (*sampler != VK_NULL_HANDLE) vkDestroySampler(vk_device, *sampler, nullptr);
     *sampler = VK_NULL_HANDLE;

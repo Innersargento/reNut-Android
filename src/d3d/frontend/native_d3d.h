@@ -91,8 +91,12 @@ enum Op : uint32_t {
   // the projection (16 floats each, row-major, host order): the camera the scene before it was drawn with, recorded
   // at the scene's end (RecordSceneCamera) for the upscaler (gpu/targets/upscale.cpp)
   kOpUpscaleScene = 23,
+  // [op] key_lo, key_hi, world[16] (row-major 4x4, host float bits): rigid object transform for the draw that
+  // follows, recorded by guest/draw_bind.cpp when SGSR2 is active.
+  kOpUpscaleMotion = 24,
 };
-constexpr uint32_t kResolveWords = 17, kClearWords = 12, kPhotoWords = 5, kUpscaleSceneWords = 35;
+constexpr uint32_t kResolveWords = 17, kClearWords = 12, kPhotoWords = 5, kUpscaleSceneWords = 35,
+                   kUpscaleMotionWords = 19;
 // Bits 17-18 of a kOpShader's first word: the program of the shader object.
 constexpr uint32_t kShaderProgramShift = 17;
 
@@ -171,6 +175,7 @@ void CapturePhoto(PPCContext& ctx, uint8_t* base);
 // (32 words, host order) the scene's main view job drew with, taken from its scene block: it is sent in their place,
 // since the saved camera lags the jobs' by a frame now and then.
 void RecordSceneCamera(uint8_t* base, const uint32_t* job_camera);
+void RecordObjectMotion(uint8_t* base, uint32_t dev, uint64_t key, uint32_t world_va);
 // Native sync: the GPU backend is running lists or presenting (a wait
 // meanwhile is no sign of a missing record).
 void SetExecutorBusy(bool busy);

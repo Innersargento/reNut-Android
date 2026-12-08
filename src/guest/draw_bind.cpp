@@ -7,7 +7,9 @@
 #include <rex/ppc/hook.h>
 #include <rex/ppc/recompiled_code.h>
 
+#include "d3d/frontend/native_d3d.h"
 #include "guest/guest_mem.h"
+#include "platform/settings.h"
 
 REX_EXTERN(sub_82226730);  // D3DDevice_SetPixelShader
 REX_EXTERN(sub_8222A0A8);  // D3DDevice_SetVertexShader
@@ -305,8 +307,14 @@ class MaterialBinder {
     Call(sub_8220EE38, Dev(b), mem_.Read<uint32_t>(draw));
 
     if (mem_.Read<uint32_t>(b + kPalettes) == 0) {
+      const bool record_motion = renut::SceneUpscaleWanted();
+      const uint32_t instance = record_motion ? mem_.Read<uint32_t>(env + 4) : 0;
       for (int32_t i = 0; i < batches; ++i) {
         Bone(b, env, b + kMatrices, uint32_t(i));
+        if (instance) {
+          const uint64_t key = (uint64_t(instance) << 32) ^ (uint64_t(draw) << 6) ^ uint64_t(i);
+          renut::native_d3d::RecordObjectMotion(mem_.base, Dev(b), key, b + kMatrices + (uint32_t(i) << 6));
+        }
         DrawIndexed(b, int64_t(verts) * batch_bones);
       }
       return;

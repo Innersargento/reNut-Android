@@ -163,6 +163,15 @@ bool Lists::RunNative(uint32_t until) {
         f.pos += native_d3d::kUpscaleSceneWords;
         backend.upscale.NativeSceneCamera(w);
         break;
+      case native_d3d::kOpUpscaleMotion:
+        if (f.pos + native_d3d::kUpscaleMotionWords > words.size()) {
+          ++native_bad_;
+          f.pos = words.size();
+          break;
+        }
+        f.pos += native_d3d::kUpscaleMotionWords;
+        backend.upscale.SetPendingObject(w);
+        break;
       case native_d3d::kOpFence:
         if (f.pos + 4 > words.size()) {
           ++native_bad_;
