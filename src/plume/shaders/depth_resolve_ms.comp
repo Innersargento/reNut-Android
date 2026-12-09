@@ -19,7 +19,16 @@ layout(push_constant) uniform Push {
 void main() {
     ivec2 c = ivec2(gl_GlobalInvocationID.xy);
     if (c.x >= p.size.x || c.y >= p.size.y) return;
+    int samples = textureSamples(depth_image);
+    int best = 0;
     float depth = texelFetch(depth_image, p.src_offset + c, 0).r;
-    float stencil = float(texelFetch(stencil_image, p.src_offset + c, 0).r) / 255.0;
+    for (int s = 1; s < samples; ++s) {
+        float d = texelFetch(depth_image, p.src_offset + c, s).r;
+        if (d > depth) {
+            depth = d;
+            best = s;
+        }
+    }
+    float stencil = float(texelFetch(stencil_image, p.src_offset + c, best).r) / 255.0;
     imageStore(out_image, p.dst_offset + c, vec4(depth, stencil, 0.0, 0.0));
 }

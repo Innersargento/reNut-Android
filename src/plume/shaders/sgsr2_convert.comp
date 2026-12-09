@@ -80,6 +80,11 @@ void main() {
   const vec2 PreScreen = PreClip.xy / PreClip.w;
   const vec2 motion = Position.xy - PreScreen;
 
+  // Attenuate depthclip when screen motion is sub-pixel (e.g. distant silhouettes or still camera)
+  // so SGSR2 keeps temporal antialiasing instead of dropping history and pulsing with Halton jitter.
+  const float motionDisplayPx = length(motion * params.sizes.zw) * 0.5;
+  depthclip *= smoothstep(0.25, 2.0, motionDisplayPx);
+
   // The colour in YCoCg, after a reversible tone map.
   vec3 Colorrgb = texelFetch(InputColor, ivec2(InputPos), 0).xyz;
   if (any(isnan(Colorrgb)) || any(isinf(Colorrgb))) Colorrgb = vec3(0.0);

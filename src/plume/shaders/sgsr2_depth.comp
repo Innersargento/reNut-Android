@@ -53,23 +53,40 @@ void main() {
   }
 
   vec2 depth;
-  if (dmax - dmin <= kSameSurface * dmax) {
+  if (dmin > 1.0e-5 && dmax - dmin <= kSameSurface * dmax) {
     depth = vec2(d[0].x * w[0] + d[1].x * w[1] + d[2].x * w[2] + d[3].x * w[3], d[nearest].y);
   } else {
-    const vec3 target = texelFetch(OutputColor, pos, 0).rgb;
-    int best = nearest;
-    float bestScore = 1.0e30;
-    for (int i = 0; i < 4; ++i) {
-      const vec3 c = texelFetch(InputColor, p[i], 0).rgb;
-      const vec3 diff = abs(c - target);
-      // The farther pixels pay a little more, so that a tie goes to the nearest.
-      const float score = (diff.r + diff.g + diff.b) * (2.0 - w[i]);
-      if (score < bestScore) {
-        bestScore = score;
-        best = i;
+    // Any depth discontinuity (geometry-vs-geometry or geometry-vs-sky): search the 3x3
+    // neighbourhood matching SGSR2's 3x3 colour footprint and temporal jitter.
+    const ivec2 center = clamp(ivec2(floor(point + params.jitterExposure.xy)), ivec2(0), renderMax);
+    bool anyGeo = dmax > 1.0e-5;
+    vec2 d9[9];
+    for (int i = 0; i < 9; ++i) {
+      const ivec2 q = clamp(center + ivec2((i % 3) - 1, (i / 3) - 1), ivec2(0), renderMax);
+      d9[i] = texelFetch(InputDepth, q, 0).xy;
+      if (d9[i].x > 1.0e-5) anyGeo = true;
+    }
+    if (!anyGeo) {
+      depth = vec2(0.0, d[nearest].y);
+    } else {
+      const vec3 target = texelFetch(OutputColor, pos, 0).rgb;
+      float bestScore = 1.0e30;
+      depth = d[nearest];
+      for (int i = 0; i < 9; ++i) {
+        const ivec2 q = clamp(center + ivec2((i % 3) - 1, (i / 3) - 1), ivec2(0), renderMax);
+        const vec3 c = texelFetch(InputColor, q, 0).rgb;
+        const vec3 diff = abs(c - target);
+        const float dist = diff.r + diff.g + diff.b;
+        // Post-process fog drops discontinuously to 0 on far-plane (sky) texels; avoid picking sky
+        // on partially-covered silhouette pixels unless the upscaled colour matches pure sky.
+        const float skyBias = (d9[i].x <= 1.0e-5 && dist >= 0.02) ? 0.5 : 0.0;
+        const float score = dist + skyBias + 0.02 * length(vec2(q) - texel);
+        if (score < bestScore) {
+          bestScore = score;
+          depth = d9[i];
+        }
       }
     }
-    depth = d[best];
   }
   imageStore(OutputDepth, pos, vec4(depth, 0.0, 0.0));
 }
