@@ -22,7 +22,7 @@
 #include <rex/settings_registry.h>
 #include <rex/ui/ui_system.h>
 
-#include "renut_android_init.h"  // the generated image of the game: kPPCImageConfig
+#include "renut_android_init.h"  // the generated module of the game: GetRecompiledModule
 #include "adpf.h"
 #include "audio_threads.h"
 #include "thread_placement.h"
@@ -68,7 +68,7 @@ void AddLegacyNames(rex::SettingsRegistry& settings) {
 
 class RenutApp final : public rex::app::TitleApp {
  public:
-  explicit RenutApp(Session& session) : TitleApp("renut", kPPCImageConfig), session_(session) {}
+  explicit RenutApp(Session& session) : TitleApp("renut", GetRecompiledModule()), session_(session) {}
 
  protected:
   rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
@@ -271,7 +271,7 @@ void RunSession(Session& session) {
           throw std::runtime_error("Tabela de funções inconsistente.");
       }
       note("Tabela completa de funções verificada.");
-      title.Unload();
+      title.Unload(rex::kernel::TitleUnloadReason::kTitleExit);
     }
     }  // Teardown, then the app
     if (auto* plume = renut::PlumeRenderer::Get()) {

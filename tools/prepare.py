@@ -51,11 +51,11 @@ XEX_PACKAGE = "org.renut.android"
 # release for this platform to external/ (sha256 checked) the first time.
 
 # The code generator, from the SDK release the sources are pinned to (sha256 as published by GitHub).
-HOST_SDK_VERSION = "0.12.0"
+HOST_SDK_VERSION = "0.15.0"
 HOST_SDK = {
-    "win-amd64": "5883139e3309ae0591e180cd3c1a1b54496ead24322994669afda795da02a87d",
-    "linux-amd64": "684ccdb0d2b7e27c467282fe1d7e9ea278559bdc7290a3a235609ee22e1101f2",
-    "linux-arm64": "75552d297eaa1f37747ae40817554d47aef8f39701009675c3c1b37a2ff8cac8",
+    "win-amd64": "4e0677a3057a93f0f83dfd71ca0a084daa671329bef5b97e3e9d013215d277c0",
+    "linux-amd64": "d017bc343f212b590623a155c4aceec1e26a05d34e4f8667ae23f47c40425fc9",
+    "linux-arm64": "99b05d08fcfa12e46c749ac043b09699291c9bce18cd1d60a8c8a75a9c75f5ae",
 }
 
 STEP = [0]

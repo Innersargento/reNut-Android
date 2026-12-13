@@ -155,9 +155,12 @@ class WindowDriver final : public rex::ui::IUIDriver {
     monitor.name = "Android";
     monitor.width = size.width_px;
     monitor.height = size.height_px;
+    // The surface is the whole area a window can cover.
+    monitor.usable_width = size.width_px;
+    monitor.usable_height = size.height_px;
     return {monitor};
   }
-  std::vector<rex::ui::HostLocale> GetPreferredLocales() override { return {{"en", "US"}}; }
+  std::vector<rex::platform::HostLocale> GetPreferredLocales() override { return {{"en", "US"}}; }
   std::string GetClipboardText() override { return {}; }
   void SetClipboardText(std::string_view) override {}
 
@@ -308,18 +311,11 @@ const std::array<rex::DriverRegistration, 3> kDrivers = {
     rex::DriverRegistration{rex::DriverType::kInput, "touch", {}, &CreateInput},
 };
 
-class Drivers final : public rex::IModule, public rex::IDriverModule {
+class Drivers final : public rex::Module, public rex::IDriverModule {
  public:
-  REX_MODULE_SERVES(::rex::IDriverModule)
+  REX_MODULE_NAME("renut-drivers")
+  REX_SERVES(rex::IDriverModule)
 
-  std::string_view GetName() const override { return "renut-drivers"; }
-  rex::Result<void> Connect(rex::IInterfaceFactory&) override { return rex::Ok(); }
-  void Disconnect() override {}
-  rex::Result<void> Init() override { return rex::Ok(); }
-  void Shutdown() override {}
-  rex::IInterface* QueryInterface(std::string_view name, rex::u32 version) override {
-    return rex::FindModuleInterface<rex::IDriverModule>(*this, name, version);
-  }
   std::span<const rex::DriverRegistration> GetDrivers() const override { return kDrivers; }
 };
 
