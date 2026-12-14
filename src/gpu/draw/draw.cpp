@@ -1147,7 +1147,8 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   const bool keep_pixel_center =
       backend.swap.pixel_center_debug_ == 0 ||
       (backend.swap.pixel_center_debug_ == 1 && edram_mode != xenos::EDRAMMode::kDepthOnly);
-  if (keep_pixel_center && regs.vtx_cntl.pix_center == xenos::PixelCenter::kD3DZero) {
+  const bool half_pixel_offset = keep_pixel_center && regs.vtx_cntl.pix_center == xenos::PixelCenter::kD3DZero;
+  if (half_pixel_offset) {
     window_x += 0.5f;
     window_y += 0.5f;
   }
@@ -1966,10 +1967,25 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   // A shadow map drawn at a fraction of the guest's resolution (see Target).
   if (extent && extent->scale != kScaleFull) {
     const float fraction = float(extent->scale) / float(kScaleFull);
-    pk.viewport.x *= fraction;
-    pk.viewport.y *= fraction;
-    pk.viewport.width *= fraction;
-    pk.viewport.height *= fraction;
+    if (half_pixel_offset && extent->scale > kScaleFull && guest_width > 1 && guest_height > 1) {
+      // Drawn larger than the guest's, with the D3D9 pixel centre: the guest's first and last pixel centres go to the
+      // centres of the target's first and last host pixels (h = f * (w - 0.5) + 0.5, f a hair under the scale). A
+      // plain scale put the guest's pixel centre 0 at 0.5 * scale host pixels (0.75 at 3/2): a full-screen pass
+      // whose rectangle starts at 0 (on the first pixel centre, which the guest's top-left rule still covers) then
+      // missed the first host column and row, and the stale picture under it showed as a bright strip along the
+      // left and top edges. The rectangles drawn from -0.5 still cover the last column and row.
+      const float fx = float(extent->width - 1) / float(guest_width - 1);
+      const float fy = float(extent->height - 1) / float(guest_height - 1);
+      pk.viewport.x = (pk.viewport.x - 0.5f) * fx + 0.5f;
+      pk.viewport.y = (pk.viewport.y - 0.5f) * fy + 0.5f;
+      pk.viewport.width *= fx;
+      pk.viewport.height *= fy;
+    } else {
+      pk.viewport.x *= fraction;
+      pk.viewport.y *= fraction;
+      pk.viewport.width *= fraction;
+      pk.viewport.height *= fraction;
+    }
     // The scene drawn for the upscaler moves by a fraction of its pixel each frame (Upscale). Only the draws that
     // go through the viewport transform: a rectangle in window coordinates (a full-screen pass over a texture of the
     // scene) would move a picture that is already moved.
