@@ -1,9 +1,11 @@
 #include "platform/guest.h"
 
 #include <atomic>
+#include <condition_variable>
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <string>
 
 #include <rex/gpu/graphics_system.h>
 #include <rex/kernel/heap.h>
@@ -92,22 +94,51 @@ void Unbind() {
 rex::kernel::TitleRuntime* Title() { return g_title.load(); }
 
 rex::Result<rex::ScopeGuard> StartHostThread(std::string_view name, rex::MoveOnlyFunction<void(std::stop_token)> fn) {
+  return StartHostThread(name, std::move(fn), std::chrono::milliseconds::max());
+}
+
+rex::Result<rex::ScopeGuard> StartHostThread(std::string_view name, rex::MoveOnlyFunction<void(std::stop_token)> fn,
+                                             std::chrono::milliseconds grace) {
   rex::kernel::TitleRuntime* title = g_title.load();
   if (!title) return rex::Err<rex::ScopeGuard>(rex::ErrorCategory::kRuntime, "no title is bound");
   constexpr rex::u32 kStackSize = 128 * 1024;
-  auto stop = std::make_shared<std::stop_source>();
+  // The token, and the end of the function as the guard waits for it on the host's clock (a guest wait's
+  // timeout runs on the guest's, which crawls while the app is in the background).
+  struct Shared {
+    std::stop_source stop;
+    std::mutex mutex;
+    std::condition_variable ended_cv;
+    bool ended = false;
+  };
+  auto shared = std::make_shared<Shared>();
   auto body = std::make_shared<rex::MoveOnlyFunction<void(std::stop_token)>>(std::move(fn));
-  auto thread = std::make_unique<rex::kernel::KernelThread>(*title, kStackSize, 0,
-                                                            [body, token = stop->get_token()]() {
-                                                              (*body)(token);
-                                                              return 0;
-                                                            });
+  auto thread = std::make_unique<rex::kernel::KernelThread>(*title, kStackSize, 0, [body, shared]() {
+    // Also when the kernel unwinds the function (rex::ThreadStop).
+    rex::ScopeGuard ended([&shared] {
+      {
+        std::lock_guard lock(shared->mutex);
+        shared->ended = true;
+      }
+      shared->ended_cv.notify_all();
+    });
+    (*body)(shared->stop.get_token());
+    return 0;
+  });
   thread->SetName(name);
   auto launched = title->GetThreadRegistry().Launch(std::move(thread));
   if (!launched) return std::unexpected(launched.error());
   const rex::kernel::X_HANDLE handle = *launched;
-  return rex::ScopeGuard([title, stop, handle] {
-    stop->request_stop();
+  return rex::ScopeGuard([title, shared, handle, grace, name = std::string(name)] {
+    shared->stop.request_stop();
+    if (grace != std::chrono::milliseconds::max()) {
+      std::unique_lock lock(shared->mutex);
+      if (!shared->ended_cv.wait_for(lock, grace, [&] { return shared->ended; })) {
+        lock.unlock();
+        REXLOG_CAT_WARN(rex::log::renut, "Renut: host thread '{}' still running {} ms after its stop; the kernel stops it",
+                        name, grace.count());
+        if (rex::kernel::ThreadPin thread = title->GetThreadRegistry().FindByHandle(handle)) thread->RequestStop();
+      }
+    }
     title->GetThreadRegistry().GetObjectWaiter().WaitGuestObject(handle, 0, 0, 0, nullptr);
     rex::kernel::CloseOwned(title->GetObjectTable(), handle);
   });

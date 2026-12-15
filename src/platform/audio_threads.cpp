@@ -7,20 +7,16 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cerrno>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 
-#include <rex/apu/audio_system.h>
 #include <rex/ppc/context.h>
 #include <rex/ppc/hook.h>
 #include <rex/ppc/recompiled_code.h>
 
-#include "platform/android_drivers.h"
 #include "platform/log.h"
 #include "platform/settings.h"
 #include "platform/thread_placement.h"
@@ -76,61 +72,11 @@ void RaiseNamed(const char* name) {
   closedir(dir);
 }
 
-std::atomic<rex::apu::IAudioSystem*> g_system{nullptr};
-
-// The underrun log, on the audio worker only.
-struct UnderrunLog {
-  std::chrono::steady_clock::time_point window, last_call;
-  uint64_t base = 0;
-  int32_t xruns = 0;
-  bool started = false;
-};
-UnderrunLog g_log;
-
-void NoteUnderruns() {
-  rex::apu::IAudioSystem* system = g_system.load(std::memory_order_acquire);
-  if (!system) return;
-  const auto now = std::chrono::steady_clock::now();
-  // The callback is not called while the game is paused or between engines; the underruns of such a gap are not
-  // the mixer's, so a gap starts a new window.
-  const bool gap = !g_log.started || now - g_log.last_call > std::chrono::seconds(1);
-  g_log.last_call = now;
-  if (!gap && now - g_log.window < std::chrono::seconds(10)) return;
-  const rex::apu::AudioStats stats = system->GetStats();
-  const android::AudioOutputStats output = android::AudioOutput();
-  if (!gap && stats.underruns > g_log.base) {
-    REXLOG_CAT_WARN(rex::log::renut,
-                    "Renut: audio: {} periods without a mixed frame in the last {} s ({} frames queued, {} us from "
-                    "submit to the device)",
-                    stats.underruns - g_log.base,
-                    std::chrono::duration_cast<std::chrono::seconds>(now - g_log.window).count(), stats.queued_frames,
-                    stats.latency_us);
-  }
-  // The device's own underruns (its callback ran late): the clicks the queue above does not see. A stream opened
-  // again (a route change) counts from 0.
-  if (output.xruns < g_log.xruns) g_log.xruns = 0;
-  if (output.xruns > g_log.xruns) {
-    REXLOG_CAT_WARN(rex::log::renut, "Renut: audio: the device ran out {} times in the last {} s; its buffer is now {} frames",
-                    output.xruns - g_log.xruns,
-                    std::chrono::duration_cast<std::chrono::seconds>(now - g_log.window).count(), output.buffer_frames);
-  }
-  g_log.xruns = output.xruns;
-  g_log.base = stats.underruns;
-  g_log.window = now;
-  g_log.started = true;
-}
-
 }  // namespace
 
-void SetSystem(rex::apu::IAudioSystem* system) { g_system.store(system, std::memory_order_release); }
-
-void OnRenderCallback() {
-  static std::atomic<bool> sdk_threads{false};
-  if (!sdk_threads.exchange(true) && Enabled()) {
-    RaiseCurrent("Audio Worker");
-    RaiseNamed("XMA Decoder");
-  }
-  NoteUnderruns();
+void RaiseOutputThreads() {
+  RaiseCurrent("audio output");
+  if (Enabled()) RaiseNamed("XMA Decoder");
 }
 
 }  // namespace renut::audio

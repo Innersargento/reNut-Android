@@ -1,7 +1,7 @@
 // The app's drivers for the SDK's systems on Android, served by one module the app registers in code
-// (RenutApp::OnRegisterModules): the window (ui "android"), the audio output (apu "aaudio"), the
-// controllers (hid "touch", touch_input.h). There is no graphics driver: the app hosts its GPU backend itself
-// (gpu/core/host.cpp).
+// (RenutApp::OnRegisterModules): the window (ui "android") and the controllers (hid "touch", touch_input.h).
+// There is no graphics driver and no audio driver: the app hosts its GPU backend (gpu/core/host.cpp) and writes
+// the game's sound (audio_output.h) itself.
 #pragma once
 #include <android/native_window.h>
 
@@ -15,13 +15,6 @@ namespace renut::android {
 
 // The module that serves the drivers.
 rex::IModule* DriverModule();
-
-// The audio output's underruns since its stream opened (the device found nothing to play: a click) and its
-// buffer in frames, which grows by a burst on each.
-struct AudioOutputStats {
-  int32_t xruns = 0, buffer_frames = 0;
-};
-AudioOutputStats AudioOutput();
 
 // The window the game draws in, from the Java surface. The driver holds a reference of its own.
 // Null while there is none (the app is in the background).

@@ -1,8 +1,9 @@
 // The kernel exports reNut replaces (see kernel_overrides.cpp). Each one is
 // defined there as renut_imp_<name>; the build renames the game's calls to it.
-// The console does not return from unregistering an audio render client while its callback is running.
+// The audio render client goes to the app's own audio output (platform/audio_output.h).
 X(XAudioRegisterRenderDriverClient)
 X(XAudioUnregisterRenderDriverClient)
+X(XAudioSubmitRenderDriverFrame)
 // The player's pause parks a guest thread at its next wait, delay or yield.
 X(KeDelayExecutionThread)
 X(NtYieldExecution)

@@ -5,6 +5,7 @@
 // attach is taken here from the runtime's public interfaces instead: the physical write watch (the
 // address space of the title's executable module), host threads of the kernel, and the video mode.
 #pragma once
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <stop_token>
@@ -34,6 +35,12 @@ rex::kernel::TitleRuntime* Title();
 // a graphics driver: it may call into the title (RunGuest) and the kernel's exports. The guard asks it to stop
 // (the token) and waits for it; it must be destroyed before the title unloads. Fails before Bind.
 rex::Result<rex::ScopeGuard> StartHostThread(std::string_view name, rex::MoveOnlyFunction<void(std::stop_token)> fn);
+// The same, for a thread that runs the title's code and may be blocked in one of the title's own waits when it is
+// asked to stop (one that a game thread already stopped would have ended). The guard asks by the token first
+// and, if the thread has not ended `grace` later, asks the kernel to stop it too: that unwinds it out of the
+// wait (rex::ThreadStop), destroying what its function holds.
+rex::Result<rex::ScopeGuard> StartHostThread(std::string_view name, rex::MoveOnlyFunction<void(std::stop_token)> fn,
+                                             std::chrono::milliseconds grace);
 
 // The base of the guest's virtual space: a guest address is a host address at base + address, but for the
 // physical views (see Physical).

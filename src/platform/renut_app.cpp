@@ -10,7 +10,6 @@
 #include <sstream>
 #include <thread>
 
-#include <rex/apu/audio_system.h>
 #include <rex/app/title_app.h>
 #include <rex/chrono.h>
 #include <rex/driver.h>
@@ -24,7 +23,7 @@
 
 #include "renut_android_init.h"  // the generated module of the game: GetRecompiledModule
 #include "adpf.h"
-#include "audio_threads.h"
+#include "audio_output.h"
 #include "thread_placement.h"
 #include "android_drivers.h"
 #include "d3d/frontend/native_d3d.h"
@@ -91,12 +90,7 @@ class RenutApp final : public rex::app::TitleApp {
     REX_TRY_VOID(set("app.log_root", log.parent_path().string()));
     REX_TRY_VOID(set("log.file_name", log.filename().string()));
     REX_TRY_VOID(set("ui.driver", "android"));
-    REX_TRY_VOID(set("apu.driver", "aaudio"));
     REX_TRY_VOID(set("hid.drivers", "touch"));
-    // Mixed frames the title may keep ahead of the device: 16 (85 ms) instead of the SDK's 8 (43 ms), which the
-    // game's mixer, slowed by a load, a pipeline build or a hot phone, ran out of now and then (a crackle).
-    // zolaware's reblue found the same with 8.
-    REX_TRY_VOID(set("apu.max_queued_frames", "16"));
     // The game keeps variables in the pages of its code and read-only data, which the SDK loaded
     // writable before 0.11 and now loads read-only unless asked.
     REX_TRY_VOID(set("runtime.writable_code_segments", "true"));
@@ -116,6 +110,9 @@ class RenutApp final : public rex::app::TitleApp {
   rex::AppSysRequirements GetRequirements() const override {
     rex::AppSysRequirements needs = TitleApp::GetRequirements();
     needs.graphics_family = rex::GraphicsFamily::kNone;
+    // No audio driver either: the app writes the game's sound itself (audio_output.h), and the SDK's audio system
+    // stays without a device. The kernel's APU and its XMA decoder do not depend on it.
+    needs.audio = false;
     return needs;
   }
 
@@ -127,7 +124,6 @@ class RenutApp final : public rex::app::TitleApp {
     // The mode the SDK hands the kernel when the title launches, which the game queries (VdQueryVideoMode).
     host::SetVideoMode(GetUI().GetVideoMode());
     host::SetGraphics(&GetGraphics());
-    audio::SetSystem(&GetAudio());
     host::Bind(title);
     if (session_.env && session_.activity) {
       AchievementsStart(session_.env, session_.activity, title, session_.root);
@@ -225,13 +221,15 @@ void RunSession(Session& session) {
         renut::adpf::Stop();
         renut::cores::Stop();
         renut::AchievementsStop();
-        // The game's threads stop first (and its terminate notifications run, which may still wait on the GPU),
-        // then the GPU backend, whose worker is a kernel thread of the title: it must be gone before the title
+        // The audio output stops asking the game for frames while its mixer still runs. The game's threads stop
+        // next (and its terminate notifications run, which may still wait on the GPU), then the audio output and
+        // the GPU backend, whose workers are kernel threads of the title: they must be gone before the title
         // unloads (Shutdown). The unload's own TerminateTitle then finds nothing left to stop.
+        renut::audio_output::Quiesce();
         rex::kernel::TitleRuntime& title = app.GetTitleRuntime();
         if (title.IsRunning()) title.GetTitleExit().TerminateTitle();
+        renut::audio_output::Stop();
         renut::PlumeGpuStop();
-        renut::audio::SetSystem(nullptr);
         (void)app.Shutdown();
         host::SetGraphics(nullptr);
         host::Unbind();
