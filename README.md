@@ -37,5 +37,7 @@ python tools/prepare.py apk                    # or open android/ in Android Stu
 - **Plume** (renderbag), the rendering layer on top of Vulkan.
 - **XenosRecomp** (hedge-dev), the Xbox 360 shader converter, in reNut's version.
 - **libadrenotools** and **liblinkernsbypass** (bylaws), which load the bundled
-  Turnip driver; **libucontext** (kaniini), the fibers of the recompiled code.
+  drivers; **libucontext** (kaniini), the fibers of the recompiled code.
+- **[radv-xclipse](https://github.com/JimVulkan/radv-xclipse)** (JimVulkan), the RADV
+  driver bundled for Samsung Xclipse GPUs, as Turnip is for Adreno.
 

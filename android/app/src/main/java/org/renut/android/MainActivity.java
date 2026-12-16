@@ -35,7 +35,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             finish();
             return;
         }
-        BundledDriver.sync(this,getPreferences(0));  // unpacks the Turnip that ships in the APK and makes it the default on Adreno
+        BundledDriver.sync(this,getPreferences(0));  // unpacks the driver the APK ships for this GPU (Turnip on Adreno, RADV on Xclipse) and makes it the default
         getWindow().setStatusBarColor(Color.rgb(16,10,6));
         getWindow().setNavigationBarColor(Color.rgb(16,10,6));
         refresh();
@@ -171,7 +171,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     public boolean uiDriverIsTurnip(){
         String dir=getPreferences(0).getString("driverDir",""),lib=getPreferences(0).getString("driverLib","");
         if(dir.isEmpty()||lib.isEmpty())return false;
-        if(BundledDriver.isBundledDir(dir))return true;  // known Turnip: skip scanning 14 MB
+        if(BundledDriver.isBundledDir(dir))return BundledDriver.isBundledTurnipDir(dir);  // known: skip scanning the library
         File so=new File(dir,lib);
         if(!so.isFile())return false;
         String key=so.getAbsolutePath()+":"+so.length()+":"+so.lastModified();
@@ -204,7 +204,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         java.util.List<JSONObject> list=storedDrivers();
         list.removeIf(d->d.optString("dir").equals(dir));
         saveDrivers(list);
-        // Back to the default: the bundled driver on Adreno, the system one elsewhere.
+        // Back to the default: the bundled driver on Adreno and Xclipse, the system one elsewhere.
         getPreferences(0).edit().remove("driverDir").remove("driverLib").putBoolean(BundledDriver.PREF_CHOSEN,false).apply();
         BundledDriver.sync(this,getPreferences(0));
         try{GameFiles.removeTree(new File(dir));}catch(IOException e){toast(Language.s(R.string.driver_remove_failed,e.getMessage()));}

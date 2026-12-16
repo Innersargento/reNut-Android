@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "name": "RADV-27.0.0",
+  "description": "RADV for Samsung Xclipse GPUs, based on Mesa 27.0.0-devel.",
+  "author": "JimVulkan",
+  "packageVersion": "21",
+  "vendor": "Mesa",
+  "driverVersion": "Vulkan 1.4.368",
+  "minApi": 34,
+  "libraryName": "vulkan.radeon.so"
+}
