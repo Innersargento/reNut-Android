@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Gamepad
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Language as LanguageIcon
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.LightMode
@@ -1500,7 +1501,7 @@ private val SidebarWidth = 360.dp
         if (pads.isEmpty()) Text(stringResource(R.string.ctrl_players_none), color = Muted, fontSize = 13.sp)
         pads.forEach { pad ->
             PadRow(pad) { role ->
-                ExternalController.setRole(context, pad.device, role)
+                ExternalController.setRole(context, pad.key, role)
                 tick++
                 onChanged()
             }
@@ -1525,10 +1526,15 @@ private val SidebarWidth = 360.dp
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Gamepad, null, tint = if (pad.role >= 0) Accent else Muted, modifier = Modifier.size(24.dp))
-            Text(pad.name, Modifier.weight(1f), color = Text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(if (pad.keyboardMouse()) Icons.Default.Keyboard else Icons.Default.Gamepad, null,
+                tint = if (pad.role >= 0) Accent else Muted, modifier = Modifier.size(24.dp))
+            Column(Modifier.weight(1f)) {
+                Text(pad.name, color = Text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (pad.detail.isNotEmpty()) Text(pad.detail, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
+        if (pad.keyboardMouse() && pad.role >= 0) Text(stringResource(R.string.kbm_capture_hint), color = Muted, fontSize = 12.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
                 ExternalController.PLAYER_ONE to R.string.ctrl_player_one,

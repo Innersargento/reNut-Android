@@ -29,23 +29,75 @@ final class ExternalController {
         Binding(boolean key, int code, int sign) {
             this.key = key; this.code = code; this.sign = sign;
         }
+        /** A mouse button (KeyboardMouse): not a key, and no axis direction; code is its MotionEvent.BUTTON_* bit. */
+        boolean mouse() { return !key && sign == 0; }
         String label() {
             if (key) return KeyEvent.keyCodeToString(code).replace("KEYCODE_", "");
+            if (mouse()) return KeyboardMouse.mouseLabel(code);
             return Language.s(R.string.ctrl_axis, MotionEvent.axisToString(code).replace("AXIS_", ""))
                 + (sign < 0 ? " −" : " +");
         }
     }
 
     static final class Profile {
-        final Binding[] bindings = new Binding[COUNT];
+        final Binding[] bindings;
+        Profile() { this(COUNT); }
+        Profile(int count) { bindings = new Binding[count]; }
         String describe(int index) {
             return bindings[index] == null ? Language.s(R.string.ctrl_unassigned) : bindings[index].label();
         }
     }
 
+    /**
+     * A gamepad or joystick. Android also gives those sources to many keyboards (their key layout has
+     * gamepad button codes) and mice (extra axes of a receiver): a keyboard with letters is never one,
+     * and neither is a device without a gamepad's buttons nor a stick, so these play only as the
+     * keyboard and mouse.
+     */
     static boolean isGamepad(InputDevice device) {
-        return device != null && ((device.getSources() & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
-            || (device.getSources() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK);
+        if (device == null) return false;
+        int sources = device.getSources();
+        if ((sources & InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD
+            && (sources & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK) return false;
+        if (device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC) return false;
+        return hasGamepadButtons(device) || (hasAxis(device, MotionEvent.AXIS_X) && hasAxis(device, MotionEvent.AXIS_Y));
+    }
+
+    private static boolean hasGamepadButtons(InputDevice device) {
+        for (boolean has : device.hasKeys(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B,
+                KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_1)) if (has) return true;
+        return false;
+    }
+
+    /**
+     * A physical keyboard with letters. Phones have keyboards of their own for the volume and power
+     * keys (not alphabetic) and the system's virtual one; neither counts, nor does a gamepad.
+     */
+    static boolean isKeyboard(InputDevice device) {
+        return device != null && !device.isVirtual() && device.isExternal() && !isGamepad(device)
+            && (device.getSources() & InputDevice.SOURCE_KEYBOARD) == InputDevice.SOURCE_KEYBOARD
+            && device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC;
+    }
+
+    /** A plugged-in mouse (or a keyboard's touchpad that works as one), not the touch screen nor a gamepad's touchpad. */
+    static boolean isMouse(InputDevice device) {
+        return device != null && !device.isVirtual() && device.isExternal() && !isGamepad(device)
+            && ((device.getSources() & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
+                || (device.getSources() & InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE);
+    }
+
+    /** The key of the keyboard and mouse, which play together as one controller, in place of a device descriptor. */
+    static final String KEYBOARD_MOUSE = "renut:keyboard-mouse";
+
+    /** Whether a keyboard or a mouse is connected: the keyboard and mouse controller is listed then. */
+    static boolean keyboardMouseConnected() { return keyboardConnected() || mouseConnected(); }
+    static boolean keyboardConnected() {
+        for (int id : InputDevice.getDeviceIds()) if (isKeyboard(InputDevice.getDevice(id))) return true;
+        return false;
+    }
+    static boolean mouseConnected() {
+        for (int id : InputDevice.getDeviceIds()) if (isMouse(InputDevice.getDevice(id))) return true;
+        return false;
     }
 
     static String descriptor(InputDevice device) {
@@ -60,26 +112,34 @@ final class ExternalController {
 
     /** The controller whose mapping the mapping screen shows (not who plays as whom, see {@link #assign}). */
     static String selected(Context context) { return prefs(context).getString(SELECTED, ""); }
-    static void select(Context context, InputDevice device) {
-        prefs(context).edit().putString(SELECTED, descriptor(device)).apply();
+    static void select(Context context, String key) {
+        prefs(context).edit().putString(SELECTED, key).apply();
     }
 
     // ---- who plays as whom -------------------------------------------------------------------
-    // The game sees two local players: the first is the touch screen plus one gamepad, the second a
-    // gamepad of its own. Which gamepad is which is chosen in the sidebar (game process) and in the
+    // The game sees two local players: the first is the touch screen plus one controller, the second a
+    // controller of its own. A controller is a gamepad, or the keyboard and mouse together. Which gamepad is which is chosen in the sidebar (game process) and in the
     // controller screen (app process), so it lives in a file both read fresh, not in SharedPreferences.
 
     static final int PLAYERS = 2;
     static final int PLAYER_ONE = 0, PLAYER_TWO = 1, NOT_USED = -1;
     private static final String ASSIGNMENT_FILE = "controller-players.json";
 
-    /** A connected gamepad and the player it plays as ({@link #PLAYER_ONE}, {@link #PLAYER_TWO}, {@link #NOT_USED}). */
+    /** A connected controller and the player it plays as ({@link #PLAYER_ONE}, {@link #PLAYER_TWO}, {@link #NOT_USED}). */
     static final class Pad {
+        /** The gamepad; null for the keyboard and mouse. */
         final InputDevice device;
+        /** The descriptor of the gamepad, or {@link #KEYBOARD_MOUSE}: what the player's choice is saved by. */
+        final String key;
         final int role;
         /** The device's name, with a number when two connected pads are called the same. */
         final String name;
-        Pad(InputDevice device, int role, String name) { this.device = device; this.role = role; this.name = name; }
+        /** For the keyboard and mouse, which of them were found ("Detected: keyboard, mouse"); empty for a gamepad. */
+        final String detail;
+        Pad(InputDevice device, String key, int role, String name, String detail) {
+            this.device = device; this.key = key; this.role = role; this.name = name; this.detail = detail;
+        }
+        boolean keyboardMouse() { return device == null; }
     }
 
     private static final class Choice {
@@ -130,37 +190,45 @@ final class ExternalController {
     }
 
     /**
-     * The gamepad each player uses, null for none. A choice made by the player wins while that pad is
-     * connected; whatever is left over is handed out in plug-in order, so two pads just work as
-     * player one and player two without opening any menu.
+     * The controller (its key) each player uses, null for none. A choice made by the player wins while
+     * that controller is connected; the gamepads left over are handed out in plug-in order, so two pads
+     * just work as player one and player two without opening any menu. The keyboard and mouse play as
+     * player one by themselves when no gamepad has taken it: next to a gamepad they do not make a second
+     * player unless asked to.
      */
-    static InputDevice[] assign(Context context) {
+    static String[] assign(Context context) {
         Choice choice = readChoice(context);
-        java.util.ArrayList<InputDevice> free = new java.util.ArrayList<>();
-        for (InputDevice device : connected()) if (!choice.ignored.contains(descriptor(device))) free.add(device);
-        InputDevice[] result = new InputDevice[PLAYERS];
+        java.util.ArrayList<String> free = new java.util.ArrayList<>();
+        for (InputDevice device : connected()) if (!choice.ignored.contains(descriptor(device))) free.add(descriptor(device));
+        boolean keyboardMouse = keyboardMouseConnected() && !choice.ignored.contains(KEYBOARD_MOUSE);
+        String[] result = new String[PLAYERS];
         for (int player = 0; player < PLAYERS; player++) {
-            if (choice.player[player].isEmpty()) continue;
-            for (InputDevice device : free) {
-                if (descriptor(device).equals(choice.player[player])) { result[player] = device; break; }
+            String wanted = choice.player[player];
+            if (wanted.isEmpty()) continue;
+            if (wanted.equals(KEYBOARD_MOUSE) ? keyboardMouse : free.contains(wanted)) {
+                result[player] = wanted;
+                if (wanted.equals(KEYBOARD_MOUSE)) keyboardMouse = false; else free.remove(wanted);
             }
-            if (result[player] != null) free.remove(result[player]);
         }
         for (int player = 0; player < PLAYERS; player++) {
             if (result[player] == null && !free.isEmpty()) result[player] = free.remove(0);
         }
+        if (keyboardMouse && result[PLAYER_ONE] == null) result[PLAYER_ONE] = KEYBOARD_MOUSE;
         return result;
     }
 
-    /** The connected gamepads with the player each plays as, for the menus. */
+    /** The connected controllers with the player each plays as, for the menus: the gamepads, then the keyboard and mouse. */
     static java.util.List<Pad> pads(Context context) {
-        InputDevice[] assigned = assign(context);
+        String[] assigned = assign(context);
         java.util.List<InputDevice> all = connected();
         java.util.ArrayList<Pad> pads = new java.util.ArrayList<>();
+        // Two identical pads share a descriptor: only the first of them can be the one chosen.
+        java.util.HashSet<String> given = new java.util.HashSet<>();
         for (InputDevice device : all) {
+            String key = descriptor(device);
             int role = NOT_USED;
             for (int player = 0; player < PLAYERS; player++) {
-                if (assigned[player] != null && assigned[player].getId() == device.getId()) role = player;
+                if (key.equals(assigned[player]) && given.add(player + ":" + key)) { role = player; break; }
             }
             int same = 0, index = 0;
             for (InputDevice other : all) {
@@ -168,15 +236,23 @@ final class ExternalController {
                 same++;
                 if (other.getId() <= device.getId()) index++;
             }
-            pads.add(new Pad(device, role, same > 1 ? device.getName() + " #" + index : device.getName()));
+            pads.add(new Pad(device, key, role, same > 1 ? device.getName() + " #" + index : device.getName(), ""));
+        }
+        boolean keyboard = keyboardConnected(), mouse = mouseConnected();
+        if (keyboard || mouse) {
+            int role = NOT_USED;
+            for (int player = 0; player < PLAYERS; player++) if (KEYBOARD_MOUSE.equals(assigned[player])) role = player;
+            String found = keyboard && mouse
+                ? Language.s(R.string.kbm_keyboard) + ", " + Language.s(R.string.kbm_mouse)
+                : Language.s(keyboard ? R.string.kbm_keyboard : R.string.kbm_mouse);
+            pads.add(new Pad(null, KEYBOARD_MOUSE, role, Language.s(R.string.kbm_name), Language.s(R.string.kbm_detected, found)));
         }
         return pads;
     }
 
-    /** Makes {@code device} play as {@code role}. The other player keeps its own pad or goes back to automatic. */
-    static void setRole(Context context, InputDevice device, int role) {
+    /** Makes the controller {@code key} play as {@code role}. The other player keeps its own controller or goes back to automatic. */
+    static void setRole(Context context, String key, int role) {
         Choice choice = readChoice(context);
-        String key = descriptor(device);
         choice.ignored.remove(key);
         for (int player = 0; player < PLAYERS; player++) if (choice.player[player].equals(key)) choice.player[player] = "";
         if (role == PLAYER_ONE || role == PLAYER_TWO) choice.player[role] = key;
@@ -237,21 +313,28 @@ final class ExternalController {
     }
 
     static Profile load(Context context, InputDevice device) {
-        Profile profile = automatic(device);
-        String json = prefs(context).getString("profile:" + descriptor(device), null);
+        Profile profile = read(context, descriptor(device), automatic(device));
+        return profile != null ? profile : automatic(device);
+    }
+
+    /** The saved mapping of controller {@code key} over {@code profile} (its defaults); null when it cannot be read. */
+    static Profile read(Context context, String key, Profile profile) {
+        String json = prefs(context).getString("profile:" + key, null);
         if (json == null) return profile;
         try {
             JSONArray values = new JSONArray(json);
-            for (int i = 0; i < COUNT && i < values.length(); i++) {
+            for (int i = 0; i < profile.bindings.length && i < values.length(); i++) {
                 if (values.isNull(i)) { profile.bindings[i] = null; continue; }
                 JSONObject value = values.getJSONObject(i);
                 profile.bindings[i] = new Binding(value.getBoolean("key"), value.getInt("code"), value.getInt("sign"));
             }
-        } catch (Exception ignored) { return automatic(device); }
+        } catch (Exception ignored) { return null; }
         return profile;
     }
 
-    static void save(Context context, InputDevice device, Profile profile) {
+    static void save(Context context, InputDevice device, Profile profile) { save(context, descriptor(device), profile); }
+
+    static void save(Context context, String key, Profile profile) {
         JSONArray values = new JSONArray();
         for (Binding binding : profile.bindings) {
             if (binding == null) { values.put(JSONObject.NULL); continue; }
@@ -263,11 +346,13 @@ final class ExternalController {
             } catch (Exception impossible) { throw new IllegalStateException(impossible); }
             values.put(value);
         }
-        prefs(context).edit().putString("profile:" + descriptor(device), values.toString()).apply();
+        prefs(context).edit().putString("profile:" + key, values.toString()).apply();
     }
 
-    static void reset(Context context, InputDevice device) {
-        prefs(context).edit().remove("profile:" + descriptor(device)).apply();
+    static void reset(Context context, InputDevice device) { reset(context, descriptor(device)); }
+
+    static void reset(Context context, String key) {
+        prefs(context).edit().remove("profile:" + key).apply();
     }
 
     interface Sink {
@@ -276,7 +361,21 @@ final class ExternalController {
         void trigger(int trigger, float value);
     }
 
-    static final class Player {
+    /** What plays as one player in the game: a gamepad ({@link Player}) or the keyboard and mouse ({@link KeyboardMouse}). */
+    interface Input {
+        /** Whether events of {@code eventDevice} are this controller's. */
+        boolean accepts(InputDevice eventDevice);
+        /** The gamepad's runtime id; {@link KeyboardMouse#DEVICE_ID} for the keyboard and mouse. */
+        int deviceId();
+        /** The gamepad, for its motors; null for the keyboard and mouse. */
+        InputDevice device();
+        boolean key(KeyEvent event);
+        boolean motion(MotionEvent event);
+        /** Lets go of everything it holds. */
+        void release();
+    }
+
+    static final class Player implements Input {
         private final InputDevice device;
         private final Profile profile;
         private final Sink sink;
@@ -286,12 +385,12 @@ final class ExternalController {
             this.device = device; this.profile = profile; this.sink = sink;
         }
         /** By the runtime id, not the descriptor: two identical pads can share a descriptor. */
-        boolean accepts(InputDevice eventDevice) {
+        @Override public boolean accepts(InputDevice eventDevice) {
             return eventDevice != null && eventDevice.getId() == device.getId() && isGamepad(eventDevice);
         }
-        int deviceId() { return device.getId(); }
-        InputDevice device() { return device; }
-        boolean key(KeyEvent event) {
+        @Override public int deviceId() { return device.getId(); }
+        @Override public InputDevice device() { return device; }
+        @Override public boolean key(KeyEvent event) {
             if (!accepts(event.getDevice())) return false;
             if (event.getAction() != KeyEvent.ACTION_DOWN && event.getAction() != KeyEvent.ACTION_UP) return false;
             boolean handled = false, down = event.getAction() == KeyEvent.ACTION_DOWN;
@@ -304,7 +403,7 @@ final class ExternalController {
             }
             return handled;
         }
-        boolean motion(MotionEvent event) {
+        @Override public boolean motion(MotionEvent event) {
             if (!accepts(event.getDevice())
                 || (event.getSource() & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK) return false;
             for (int i = 0; i < COUNT; i++) {
@@ -334,7 +433,7 @@ final class ExternalController {
             if (triggers[index] == value) return;
             triggers[index] = value; sink.trigger(index, value);
         }
-        void release() {
+        @Override public void release() {
             for (int i = 0; i < BUTTON_COUNT; i++) setButton(i, false);
             for (int i = 0; i < 2; i++) setTrigger(i, 0);
             for (int i = 0; i < 4; i++) sticks[i] = 0;

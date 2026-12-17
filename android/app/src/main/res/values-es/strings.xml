@@ -280,6 +280,29 @@
     <string name="ctrl_players_touch">La pantalla táctil siempre controla al Jugador 1.</string>
     <string name="ctrl_rumble">Vibración</string>
     <string name="ctrl_rumble_note">Cada mando vibra para su jugador. Si el mando no tiene motor de vibración, o juegas solo en la pantalla, vibra el teléfono.</string>
+    <string name="kbm_name">Teclado y ratón</string>
+    <string name="kbm_detected">Detectado: %1$s</string>
+    <string name="kbm_keyboard">teclado</string>
+    <string name="kbm_mouse">ratón</string>
+    <string name="kbm_capture_hint">Haz clic en el juego para capturar el ratón: gira la cámara y sus botones funcionan. Esc libera el ratón.</string>
+    <string name="kbm_mouse_left">Botón izquierdo del ratón</string>
+    <string name="kbm_mouse_right">Botón derecho del ratón</string>
+    <string name="kbm_mouse_middle">Botón central del ratón</string>
+    <string name="kbm_mouse_back">Botón atrás del ratón</string>
+    <string name="kbm_mouse_forward">Botón adelante del ratón</string>
+    <string name="kbm_status_default">Asignación predeterminada aplicada (la misma de reNut para PC).</string>
+    <string name="kbm_press">Pulsa una tecla o un botón del ratón para %1$s.</string>
+    <string-array name="kbm_labels">
+        <item>Avanzar (stick izquierdo ↑)</item>
+        <item>Retroceder (stick izquierdo ↓)</item>
+        <item>Ir a la izquierda (stick izquierdo ←)</item>
+        <item>Ir a la derecha (stick izquierdo →)</item>
+        <item>Caminar despacio (mantener)</item>
+        <item>Stick derecho ↑</item>
+        <item>Stick derecho ↓</item>
+        <item>Stick derecho ←</item>
+        <item>Stick derecho →</item>
+    </string-array>
     <string name="result_panel">Resultado</string>
     <string name="runtime_eyebrow">PRUEBA DEL RUNTIME</string>
     <string name="runtime_subtitle">Validación experimental</string>

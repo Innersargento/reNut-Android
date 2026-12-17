@@ -280,6 +280,29 @@
     <string name="ctrl_players_touch">The touch screen always controls Player 1.</string>
     <string name="ctrl_rumble">Vibration</string>
     <string name="ctrl_rumble_note">Each controller rumbles for its own player. If a controller has no rumble motor, or you play on the touch screen alone, the phone vibrates instead.</string>
+    <string name="kbm_name">Keyboard and mouse</string>
+    <string name="kbm_detected">Detected: %1$s</string>
+    <string name="kbm_keyboard">keyboard</string>
+    <string name="kbm_mouse">mouse</string>
+    <string name="kbm_capture_hint">Click the game to capture the mouse: it turns the camera and its buttons play. Esc releases the mouse.</string>
+    <string name="kbm_mouse_left">Left mouse button</string>
+    <string name="kbm_mouse_right">Right mouse button</string>
+    <string name="kbm_mouse_middle">Middle mouse button</string>
+    <string name="kbm_mouse_back">Mouse back button</string>
+    <string name="kbm_mouse_forward">Mouse forward button</string>
+    <string name="kbm_status_default">Default mapping applied (the same as reNut for PC).</string>
+    <string name="kbm_press">Press a key or a mouse button for %1$s.</string>
+    <string-array name="kbm_labels">
+        <item>Move forward (left stick ↑)</item>
+        <item>Move back (left stick ↓)</item>
+        <item>Move left (left stick ←)</item>
+        <item>Move right (left stick →)</item>
+        <item>Walk (hold)</item>
+        <item>Right stick ↑</item>
+        <item>Right stick ↓</item>
+        <item>Right stick ←</item>
+        <item>Right stick →</item>
+    </string-array>
     <string name="result_panel">Result</string>
     <string name="runtime_eyebrow">RUNTIME TEST</string>
     <string name="runtime_subtitle">Experimental validation</string>

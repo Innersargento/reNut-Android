@@ -280,6 +280,29 @@
     <string name="ctrl_players_touch">触屏始终控制玩家 1。</string>
     <string name="ctrl_rumble">震动</string>
     <string name="ctrl_rumble_note">每个手柄为各自的玩家震动。如果手柄没有震动马达，或只使用触屏，则由手机震动代替。</string>
+    <string name="kbm_name">键盘和鼠标</string>
+    <string name="kbm_detected">已检测到：%1$s</string>
+    <string name="kbm_keyboard">键盘</string>
+    <string name="kbm_mouse">鼠标</string>
+    <string name="kbm_capture_hint">点击游戏画面以捕获鼠标：鼠标转动视角，鼠标按键生效。按 Esc 释放鼠标。</string>
+    <string name="kbm_mouse_left">鼠标左键</string>
+    <string name="kbm_mouse_right">鼠标右键</string>
+    <string name="kbm_mouse_middle">鼠标中键</string>
+    <string name="kbm_mouse_back">鼠标后退键</string>
+    <string name="kbm_mouse_forward">鼠标前进键</string>
+    <string name="kbm_status_default">已应用默认映射（与 PC 版 reNut 相同）。</string>
+    <string name="kbm_press">请为 %1$s 按下一个按键或鼠标按钮。</string>
+    <string-array name="kbm_labels">
+        <item>向前移动（左摇杆 ↑）</item>
+        <item>向后移动（左摇杆 ↓）</item>
+        <item>向左移动（左摇杆 ←）</item>
+        <item>向右移动（左摇杆 →）</item>
+        <item>慢走（按住）</item>
+        <item>右摇杆 ↑</item>
+        <item>右摇杆 ↓</item>
+        <item>右摇杆 ←</item>
+        <item>右摇杆 →</item>
+    </string-array>
     <string name="result_panel">结果</string>
     <string name="runtime_eyebrow">运行时测试</string>
     <string name="runtime_subtitle">实验性验证</string>

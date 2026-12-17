@@ -17,6 +17,7 @@
 #include "d3d/frontend/native_d3d.h"
 #include "d3d/hooks/layer.h"
 #include "guest/host_support.h"
+#include "guest/mouse_camera.h"
 #include "platform/guest.h"
 #include "platform/log.h"
 #include "platform/renut_app.h"
@@ -155,6 +156,14 @@ extern "C" JNIEXPORT void JNICALL Java_org_renut_android_RuntimeActivity_nativeE
 }
 extern "C" JNIEXPORT void JNICALL Java_org_renut_android_RuntimeActivity_nativeExternalTrigger(JNIEnv*,jclass,jint player,jint trigger,jfloat value) {
   renut::SetExternalTrigger(player,trigger,value);
+}
+// The keyboard and mouse (KeyboardMouse.java): the captured mouse turns the camera of the player
+// they play as (guest/mouse_camera.cpp); -1 when the mouse is not captured.
+extern "C" JNIEXPORT void JNICALL Java_org_renut_android_RuntimeActivity_nativeMouseCapture(JNIEnv*,jclass,jint player) {
+  renut::mouse_camera::SetCaptured(player);
+}
+extern "C" JNIEXPORT void JNICALL Java_org_renut_android_RuntimeActivity_nativeMouseMotion(JNIEnv*,jclass,jfloat dx,jfloat dy) {
+  renut::mouse_camera::AddMotion(dx,dy);
 }
 // The rumble the game asked for, both players: see rumble_packed in touch_input.h.
 extern "C" JNIEXPORT jlong JNICALL Java_org_renut_android_RuntimeActivity_nativeRumble(JNIEnv*,jclass) {

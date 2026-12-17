@@ -22,9 +22,13 @@ public final class RuntimeActivity extends androidx.activity.ComponentActivity i
     private float gameRefreshRate=60f;
     // The frame rate the game is held to (RuntimeOptions.FPS_TARGET): 30 its own, 0 unlimited.
     private int fpsTarget=RuntimeOptions.FPS_ORIGINAL;
-    // One per local player: the gamepad that plays as player one (together with the touch screen)
-    // and the one that plays as player two. Null while no gamepad is assigned to that player.
-    private final ExternalController.Player[] controllers = new ExternalController.Player[ExternalController.PLAYERS];
+    // One per local player: the controller that plays as player one (together with the touch screen)
+    // and the one that plays as player two, a gamepad or the keyboard and mouse. Null while no
+    // controller is assigned to that player.
+    private final ExternalController.Input[] controllers = new ExternalController.Input[ExternalController.PLAYERS];
+    // The mouse is captured (pointer capture on the game surface): it turns the camera and its
+    // buttons play, until Escape, the menu or the window losing focus lets it go.
+    private boolean mouseCaptured;
     // Connected gamepads that play as nobody (a third pad, or one the player switched off); their
     // events are dropped without looking at the assignment again.
     private final java.util.HashSet<Integer> spareIds = new java.util.HashSet<>();
@@ -53,6 +57,9 @@ public final class RuntimeActivity extends androidx.activity.ComponentActivity i
     private static native void nativeExternalStick(int player,int stick,float x,float y);
     private static native void nativeExternalTrigger(int player,int trigger,float value);
     private static native void nativeSetPlayerAttached(int player,boolean attached);
+    /** The player the captured mouse turns the camera of, -1 when it is not captured (guest/mouse_camera.cpp). */
+    private static native void nativeMouseCapture(int player);
+    private static native void nativeMouseMotion(float dx,float dy);
     private static native long nativeRumble();
     private static native void nativeSetFpsTarget(int fps);
     private static native long nativeFrameCount();
@@ -95,6 +102,8 @@ public final class RuntimeActivity extends androidx.activity.ComponentActivity i
         activity.runOnUiThread(()->{
             if(activity.isFinishing()||activity.textPrompt==null){nativeTextInputResult("",true);return;}
             if(activity.overlay!=null)activity.overlay.cancelTouches();
+            activity.releaseMouse();
+            activity.releaseKeyboard();
             activity.textPrompt.show(title,description,text,maxLength);
         });
     }
@@ -178,6 +187,13 @@ public final class RuntimeActivity extends androidx.activity.ComponentActivity i
             if(android.os.Build.VERSION.SDK_INT>=35)getWindow().setFrameRateBoostOnTouchEnabled(false);
             FrameLayout root=new FrameLayout(this);root.setBackgroundColor(Color.BLACK);
             surface=new SurfaceView(this);surface.getHolder().addCallback(this);
+            // The captured mouse's events go to the focused view: the game surface takes them.
+            surface.setFocusable(true);surface.setFocusableInTouchMode(true);
+            surface.setOnCapturedPointerListener((view,event)->{
+                KeyboardMouse keyboardMouse=keyboardMouse();
+                if(keyboardMouse!=null&&loaded)keyboardMouse.captured(event);
+                return true;
+            });
             root.addView(surface,new FrameLayout.LayoutParams(-1,-1));
             overlay=new GamepadOverlay(this,new GamepadOverlay.Sink(){
                 @Override public void button(int mask,boolean down){if(loaded)nativeButton(mask,down);}
@@ -487,6 +503,8 @@ public final class RuntimeActivity extends androidx.activity.ComponentActivity i
     private void showGameMenu(){
         if(!launch||gameMenu==null||results.getVisibility()==View.VISIBLE)return;
         overlay.cancelTouches();
+        releaseMouse();
+        releaseKeyboard();
         gameMenu.open();
     }
     @Override public void onBackPressed(){
@@ -501,29 +519,87 @@ public final class RuntimeActivity extends androidx.activity.ComponentActivity i
      * starts. Cheap when nothing changed, so it may be called on any device event.
      */
     private void setupControllers(){
-        InputDevice[] assigned=new InputDevice[ExternalController.PLAYERS];
+        ExternalController.Pad[] assigned=new ExternalController.Pad[ExternalController.PLAYERS];
         rumbleWanted=ExternalController.rumbleEnabled(this);
         boolean changed=false;
         spareIds.clear();
         for(ExternalController.Pad pad:ExternalController.pads(this)){
-            if(pad.role>=0)assigned[pad.role]=pad.device;else spareIds.add(pad.device.getId());
+            if(pad.role>=0)assigned[pad.role]=pad;else if(pad.device!=null)spareIds.add(pad.device.getId());
         }
         for(int player=0;player<ExternalController.PLAYERS;player++){
             final int slot=player;
-            ExternalController.Player current=controllers[slot];
-            InputDevice device=assigned[slot];
-            if(current!=null&&device!=null&&current.deviceId()==device.getId())continue;
+            ExternalController.Input current=controllers[slot];
+            ExternalController.Pad pad=assigned[slot];
+            int wanted=pad==null?0:pad.keyboardMouse()?KeyboardMouse.DEVICE_ID:pad.device.getId();
+            if(current!=null&&pad!=null&&current.deviceId()==wanted)continue;
             changed=true;
-            if(current!=null){current.release();controllers[slot]=null;}
-            if(device==null)continue;
-            controllers[slot]=new ExternalController.Player(device,ExternalController.load(this,device),new ExternalController.Sink(){
+            if(current!=null){
+                if(current instanceof KeyboardMouse)releaseMouse();
+                current.release();controllers[slot]=null;
+            }
+            if(pad==null)continue;
+            ExternalController.Sink sink=new ExternalController.Sink(){
                 @Override public void button(int mask,boolean down){if(loaded)nativeExternalButton(slot,mask,down);}
                 @Override public void stick(int stick,float x,float y){if(loaded)nativeExternalStick(slot,stick,x,y);}
                 @Override public void trigger(int trigger,float value){if(loaded)nativeExternalTrigger(slot,trigger,value);}
-            });
+            };
+            controllers[slot]=pad.keyboardMouse()
+                ?new KeyboardMouse(slot,KeyboardMouse.load(this),sink,(dx,dy)->{if(loaded)nativeMouseMotion(dx,dy);})
+                :new ExternalController.Player(pad.device,ExternalController.load(this,pad.device),sink);
         }
         if(changed&&rumble!=null)rumble.stop();  // the motors that were running belong to another pad now
         syncSecondPlayer();
+    }
+    /** The keyboard and mouse, while they play as one of the players. */
+    private KeyboardMouse keyboardMouse(){
+        for(ExternalController.Input input:controllers)if(input instanceof KeyboardMouse)return (KeyboardMouse)input;
+        return null;
+    }
+    /** Lets go of the keys held, when the game stops getting them (a menu, the text box, focus lost). */
+    private void releaseKeyboard(){
+        KeyboardMouse keyboardMouse=keyboardMouse();
+        if(keyboardMouse!=null)keyboardMouse.release();
+    }
+    /** Whether a click of the mouse belongs to the game now: no menu, text box or report over it. */
+    private boolean mouseForGame(){
+        return launch&&keyboardMouse()!=null&&!textPromptShowing()&&!(gameMenu!=null&&gameMenu.isOpen())
+            &&results.getVisibility()!=View.VISIBLE;
+    }
+    private void captureMouse(){
+        if(surface==null||mouseCaptured)return;
+        surface.requestFocus();
+        surface.requestPointerCapture();  // onPointerCaptureChanged says when it took
+    }
+    private void releaseMouse(){
+        if(surface!=null&&surface.hasPointerCapture())surface.releasePointerCapture();
+        setMouseCaptured(false);
+    }
+    private void setMouseCaptured(boolean captured){
+        KeyboardMouse keyboardMouse=keyboardMouse();
+        if(keyboardMouse==null)captured=false;
+        if(mouseCaptured==captured)return;
+        mouseCaptured=captured;
+        if(keyboardMouse!=null)keyboardMouse.setCaptured(captured);
+        if(loaded)nativeMouseCapture(captured?keyboardMouse.player():-1);
+    }
+    @Override public void onPointerCaptureChanged(boolean hasCapture){
+        super.onPointerCaptureChanged(hasCapture);
+        setMouseCaptured(hasCapture);
+    }
+    @Override public void onWindowFocusChanged(boolean hasFocus){
+        super.onWindowFocusChanged(hasFocus);
+        if(!hasFocus){releaseKeyboard();setMouseCaptured(false);}
+    }
+    /**
+     * The mouse over the game, not captured: a left click captures it (as on the PC), and none of its
+     * clicks reach the touch controls under it. Over a menu it is an ordinary pointer.
+     */
+    @Override public boolean dispatchTouchEvent(MotionEvent event){
+        if(KeyboardMouse.mouseEvent(event)&&mouseForGame()){
+            if(event.getActionMasked()==MotionEvent.ACTION_DOWN&&(event.getButtonState()&MotionEvent.BUTTON_PRIMARY)!=0)captureMouse();
+            return true;
+        }
+        return super.dispatchTouchEvent(event);
     }
     /** The gamepad each player is playing on, null for none (the touch screen alone). */
     private InputDevice[] rumbleDevices(){
@@ -538,6 +614,7 @@ public final class RuntimeActivity extends androidx.activity.ComponentActivity i
     }
     private void clearControllers(){
         if(rumble!=null)rumble.stop();
+        releaseMouse();
         for(int player=0;player<ExternalController.PLAYERS;player++){
             if(controllers[player]!=null)controllers[player].release();
             controllers[player]=null;
@@ -546,17 +623,17 @@ public final class RuntimeActivity extends androidx.activity.ComponentActivity i
     /** The menus changed who plays as whom. */
     public void uiControllersChanged(){if(launch)setupControllers();}
     private boolean routeKey(KeyEvent event){
-        for(ExternalController.Player player:controllers)if(player!=null&&player.key(event))return true;
+        for(ExternalController.Input player:controllers)if(player!=null&&player.key(event))return true;
         return false;
     }
     private boolean routeMotion(MotionEvent event){
-        for(ExternalController.Player player:controllers)if(player!=null&&player.motion(event))return true;
+        for(ExternalController.Input player:controllers)if(player!=null&&player.motion(event))return true;
         return false;
     }
     /** A gamepad no player has yet: connected without the listener hearing of it, or just assigned. */
     private boolean unknownPad(InputDevice device){
         if(!ExternalController.isGamepad(device)||spareIds.contains(device.getId()))return false;
-        for(ExternalController.Player player:controllers)if(player!=null&&player.accepts(device))return false;
+        for(ExternalController.Input player:controllers)if(player!=null&&player.accepts(device))return false;
         return true;
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event){
@@ -564,9 +641,19 @@ public final class RuntimeActivity extends androidx.activity.ComponentActivity i
             if(event.getAction()==KeyEvent.ACTION_UP)onBackPressed();
             return true;
         }
+        // F1 on a keyboard (no game key) opens the sidebar, and closes it again: the keyboard and mouse's way
+        // to the menu, which the touch controls reach with the Guide button.
+        if(launch&&event.getKeyCode()==KeyEvent.KEYCODE_F1&&!textPromptShowing()&&gameMenu!=null){
+            if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0){
+                if(gameMenu.isOpen())gameMenu.close();else showGameMenu();
+            }
+            return true;
+        }
         if(launch&&(textPromptShowing()||gameMenu!=null&&gameMenu.isOpen()))return super.dispatchKeyEvent(event);
         if(launch){
             if(unknownPad(event.getDevice()))setupControllers();
+            // Escape frees the captured mouse, and still plays what it is bound to (Start), as on the PC.
+            if(mouseCaptured&&event.getKeyCode()==KeyEvent.KEYCODE_ESCAPE&&event.getAction()==KeyEvent.ACTION_DOWN)releaseMouse();
             if(routeKey(event))return true;
         }
         return super.dispatchKeyEvent(event);
