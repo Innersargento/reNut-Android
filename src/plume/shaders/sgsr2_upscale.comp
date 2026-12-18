@@ -3,7 +3,7 @@
 // sgsr/v2/include/glsl_2_pass_cs/sgsr2_upscale.comp of github.com/SnapdragonStudios/snapdragon-gsr:
 //
 //   Copyright (c) 2024, Qualcomm Innovation Center, Inc. All rights reserved.
-//   SPDX-License-Identifier: BSD-3-Clause (thirdparty notice in docs/licenses/snapdragon-gsr.txt)
+//   SPDX-License-Identifier: BSD-3-Clause (thirdparty notice in android/app/src/main/assets/licenses/snapdragon-gsr.txt)
 //
 // What differs from the original (gpu/targets/upscale.cpp):
 // - The guest's clip space has y up and the image's rows go down (REQUEST_NDC_Y_UP of the original).
