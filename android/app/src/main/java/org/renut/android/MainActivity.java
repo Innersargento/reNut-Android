@@ -14,6 +14,19 @@ import java.io.*;
 import java.nio.file.Files;
 import java.util.*;
 import java.util.zip.*;
+import org.renut.android.game.GameCover;
+import org.renut.android.game.GameFiles;
+import org.renut.android.game.PhotoAlbum;
+import org.renut.android.game.SaveArchive;
+import org.renut.android.input.ControllerSettingsActivity;
+import org.renut.android.input.HudLayout;
+import org.renut.android.input.LayoutEditorActivity;
+import org.renut.android.runtime.BundledDriver;
+import org.renut.android.runtime.LogStorage;
+import org.renut.android.runtime.RuntimeOptions;
+import org.renut.android.ui.ComposeScreens;
+import org.renut.android.ui.Language;
+import org.renut.android.ui.Transitions;
 
 public final class MainActivity extends androidx.activity.ComponentActivity {
     private static final int DRIVER=12, SAVE_IMPORT=14, SAVE_EXPORT=15, PHOTO_EXPORT=16;

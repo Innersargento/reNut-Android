@@ -1,6 +1,6 @@
 """Minimal XDVDFS (Xbox 360 game disc) reader: lists and extracts an ISO.
 
-A port of android/app/src/main/java/org/renut/android/DiscImage.java, with the
+A port of android/app/src/main/java/org/renut/android/game/DiscImage.java, with the
 same bounds, so the build tooling and the app read a disc the same way.
 
     python tools/xdvdfs.py <game.iso> <out dir>

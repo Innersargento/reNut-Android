@@ -10,6 +10,24 @@ import android.widget.*;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.charset.StandardCharsets;
+import org.renut.android.game.Achievements;
+import org.renut.android.input.ExternalController;
+import org.renut.android.input.GamepadOverlay;
+import org.renut.android.input.HudLayout;
+import org.renut.android.input.KeyboardMouse;
+import org.renut.android.input.LayoutEditorActivity;
+import org.renut.android.input.Rumble;
+import org.renut.android.runtime.AchievementToast;
+import org.renut.android.runtime.KeepAliveService;
+import org.renut.android.runtime.LogStorage;
+import org.renut.android.runtime.RecipeSeed;
+import org.renut.android.runtime.RuntimeOptions;
+import org.renut.android.runtime.TextPrompt;
+import org.renut.android.runtime.ThermalReader;
+import org.renut.android.ui.ComposeScreens;
+import org.renut.android.ui.GameMenu;
+import org.renut.android.ui.Language;
+import org.renut.android.ui.Transitions;
 
 /** Isolates the Vulkan loader and the guest runtime for each validation session. */
 public final class RuntimeActivity extends androidx.activity.ComponentActivity implements SurfaceHolder.Callback {

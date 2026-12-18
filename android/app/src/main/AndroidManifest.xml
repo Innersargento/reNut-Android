@@ -20,14 +20,14 @@
         <!-- First run: introduction, notice and installation of the game. -->
         <activity android:name=".WelcomeActivity" android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode" />
-        <activity android:name=".ControllerSettingsActivity" android:exported="false" />
+        <activity android:name=".input.ControllerSettingsActivity" android:exported="false" />
         <!-- The screen layout editor; landscape, as the layout it edits is. -->
-        <activity android:name=".LayoutEditorActivity" android:exported="false"
+        <activity android:name=".input.LayoutEditorActivity" android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode" />
         <activity android:name=".RuntimeActivity" android:process=":runtime" android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboardHidden" />
         <!-- In the game's process: keeps it alive while the app is in the background. -->
-        <service android:name=".KeepAliveService" android:process=":runtime" android:exported="false"
+        <service android:name=".runtime.KeepAliveService" android:process=":runtime" android:exported="false"
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="game_session" />
         </service>

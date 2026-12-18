@@ -7,6 +7,11 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.WindowManager;
 import java.io.InterruptedIOException;
+import org.renut.android.game.GameImporter;
+import org.renut.android.ui.ComposeScreens;
+import org.renut.android.ui.Language;
+import org.renut.android.ui.Transitions;
+import org.renut.android.ui.WelcomeModel;
 
 /**
  * First run: a short introduction, the notice about what has to be imported, and the installation
