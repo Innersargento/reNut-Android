@@ -24,8 +24,8 @@ else
 fi
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-# The recompiler is thirdparty/XenosRecomp: masterspike52/reNut-XenosRecomp at 8f781f8 with
-# renut-xenosrecomp.patch already applied (see thirdparty/XenosRecomp/RENUT.md). It is built from a copy
+# The recompiler is thirdparty/XenosRecomp: masterspike52/reNut-XenosRecomp at 8f781f8 with reNut's
+# changes made in place (git log thirdparty/XenosRecomp lists them). It is built from a copy
 # on the Linux file system - compiling and loading libdxcompiler.so from /mnt/c is slow - kept up to
 # date with the repository's, so only what changed is built again.
 REPO=$(cd "$HERE/../.." && pwd)
