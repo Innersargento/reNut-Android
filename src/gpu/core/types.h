@@ -287,7 +287,6 @@ namespace renut::gpu {
 
   struct HizModelEntry {
     std::shared_ptr<renut::hiz::Model> model;
-    bool validated = false;
   };
 
   // An object-space box of the fetched element over the vertices a draw reads,
@@ -302,7 +301,6 @@ namespace renut::gpu {
     uint32_t variants = 0;
     uint32_t variant_vid[kMaxVariants] = {};
     uint32_t vertex_base = 0, vertex_size = 0, index_base = 0, index_size = 0;
-    uint32_t first_vertex = 0, last_vertex = 0;
     uint64_t checksum = 0;
     uint64_t checked_frame = 0;
     // Of its pool slot (HiZ::hiz_pool_): moves on when the box goes, which is

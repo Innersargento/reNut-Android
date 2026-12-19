@@ -7,7 +7,7 @@
  *              recompilation (generated/shaders), so the translator, the disassembler and the
  *              bindings are gone; what is left is the walk of the control flow that finds the boolean
  *              constants the program tests (the Hi-Z culler specializes its model on them) and
- *              whether it samples a texture (its interpreter does not).
+ *              whether it samples a texture.
  */
 
 #include <bit>

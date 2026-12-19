@@ -989,7 +989,7 @@ bool FetchVertex(const FetchDesc& f, const uint8_t* memory, uint32_t address_dwo
   for (uint32_t i = 0; i < 4; ++i) {
     if (!(needed & (1u << i))) continue;
     const uint32_t a = at + i;
-    if (a < address_dwords || a >= end) return false;  // outside the stream: the interpreter reads 0
+    if (a < address_dwords || a >= end) return false;  // outside the stream: the hardware reads 0 there
     data[i] = xenos::GPUSwap(dwords[a], xenos::Endian(endian));
   }
   uint32_t packed = 0;

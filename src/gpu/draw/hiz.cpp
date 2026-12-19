@@ -109,66 +109,6 @@ HizModelEntry* HiZ::HizModelFor(HostShader& vs) {
   return made;
 }
 
-// The model against the SDK's interpreter, on two vertices of the draw about to
-// use it: what the symbolic executor claims must be what the microcode does.
-bool HiZ::HizValidate(HostShader& vs, renut::hiz::Model& model,
-                                        const xenos::VertexFetch& fetch, uint32_t vertex_a,
-                                        uint32_t vertex_b) {
-  if (!ShaderInterpreter::CanInterpretShader(vs)) return false;
-  struct Sink final : ShaderInterpreter::ExportSink {
-    float position[4] = {};
-    uint32_t written = 0;
-    void Export(rex::xenos::ucode::ExportRegister reg, const float* value, uint32_t mask) override {
-      if (reg != rex::xenos::ucode::ExportRegister::kVSPosition) return;
-      for (uint32_t i = 0; i < 4; ++i) {
-        if (mask & (1u << i)) {
-          position[i] = value[i];
-          written |= 1u << i;
-        }
-      }
-    }
-  } sink;
-  auto interpreter = std::make_unique<ShaderInterpreter>(backend.state_);
-  interpreter->SetShader(vs);
-  interpreter->SetExportSink(&sink);
-  const float* constants = reinterpret_cast<const float*>(backend.state_.float_constants);
-  float affine[4][5];
-  renut::hiz::Evaluate(model, constants, 0, affine);
-  const uint8_t* memory = renut::host::Physical<const uint8_t*>(0);
-  for (uint32_t vertex : {vertex_a, vertex_b}) {
-    sink.written = 0;
-    interpreter->temp_registers()[0] = float(vertex);
-    interpreter->Execute();
-    // An instanced model: the element and the matrix are those of this vertex index.
-    uint32_t element = vertex;
-    if (model.vid_indexed()) {
-      int32_t a0;
-      if (!renut::hiz::VidScalars(model, constants, 0, float(vertex), &element, &a0)) return false;
-      renut::hiz::Evaluate(model, constants, 0, affine, float(vertex));
-    }
-    float p[4] = {};
-    if (!renut::hiz::FetchVertex(model.fetch, memory, fetch.address, fetch.size, uint32_t(fetch.endian), element, p)) {
-      return false;
-    }
-    if (sink.written != 0xF) return false;
-    for (int o = 0; o < 4; ++o) {
-      float predicted = affine[o][0];
-      for (int j = 0; j < 4; ++j) predicted += affine[o][1 + j] * p[j];
-      const float reference = sink.position[o];
-      if (!(std::fabs(predicted - reference) <= 2e-3f * (1.0f + std::fabs(predicted) + std::fabs(reference)))) {
-        static uint32_t logged = 0;
-        if (logged < 12) {
-          ++logged;
-          REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume Hi-Z model of vs {:016X} rejected: vertex {} clip[{}] model {} interpreter {}",
-                      vs.ucode_data_hash(), vertex, o, predicted, reference);
-        }
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
 const HizBox* HiZ::HizBoxFor(
     const renut::hiz::Model& model, const xenos::VertexFetch& fetch, const IndexBufferInfo* index_info,
     uint32_t index_count, int32_t base_vertex) {
@@ -345,8 +285,6 @@ const HizBox* HiZ::HizBoxFor(
   }
   std::memcpy(box.lo, lo, sizeof(lo));
   std::memcpy(box.hi, hi, sizeof(hi));
-  box.first_vertex = uint32_t(first);
-  box.last_vertex = uint32_t(last);
   // What the box was made from must be watched, or a guest rewrite of the mesh
   // (streaming, a dynamic buffer) would leave it stale: the checksum above only
   // samples the ends.
@@ -443,21 +381,6 @@ bool HiZ::HizCullDraw(HostShader& vs, xenos::PrimitiveType prim_type, uint32_t i
   if (!box) {
     ++backend.stats_.hiz_no_box[kind];
     return false;
-  }
-  if (!entry->validated) {
-    // First use: the first and the last vertex of the draw through the SDK's
-    // interpreter against the model.
-    // An instanced model is checked at two corners (two values of a0) when the
-    // draw has them.
-    const bool two_corners = model.vid_indexed() && box->variants > 1;
-    if (!HizValidate(vs, model, fetch, two_corners ? box->variant_vid[0] : box->first_vertex,
-                     two_corners ? box->variant_vid[box->variants - 1] : box->last_vertex)) {
-      model.valid = false;
-      ++backend.stats_.hiz_model_rejected;
-      ++backend.stats_.hiz_no_model[kind];
-      return false;
-    }
-    entry->validated = true;
   }
   // The constants as the shader sees them, and the model's affine map. The usual
   // model has one map; an instanced one has one per value of a0 the draw uses

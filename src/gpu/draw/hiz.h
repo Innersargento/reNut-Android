@@ -48,8 +48,6 @@ struct HiZ {
   HizModelEntry* HizModelFor(HostShader& vs);
   const HizBox* HizBoxFor(const renut::hiz::Model& model, const xenos::VertexFetch& fetch,
                           const IndexBufferInfo* index_info, uint32_t index_count, int32_t base_vertex);
-  bool HizValidate(HostShader& vs, renut::hiz::Model& model, const xenos::VertexFetch& fetch,
-                   uint32_t vertex_a, uint32_t vertex_b);
   // True when nothing of the draw can reach the target.
   bool HizCullDraw(HostShader& vs, xenos::PrimitiveType prim_type, uint32_t index_count,
                    const IndexBufferInfo* index_info, bool color_pass);

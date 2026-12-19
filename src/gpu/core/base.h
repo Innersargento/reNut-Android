@@ -60,7 +60,6 @@ static inline void renutMakeDirectory(const std::string& path) { mkdir(path.c_st
 
 #include "platform/guest.h"
 #include "platform/guest.h"
-#include "gpu/xenos/interpreter.h"
 #include "gpu/xenos/shader.h"
 #include <rex/xenos/texture.h>
 #include "gpu/core/draw_state.h"
