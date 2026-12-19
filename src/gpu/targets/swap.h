@@ -99,10 +99,6 @@ struct Swap {
   std::mutex skinned_mutex_;
   // Deferred draws: 0 off, 1 depth-only, 2 opaque colour too.
   static constexpr uint32_t defer_mode_ = 2;
-  // files/plume-fetchspec (or the cvar): 1 hands the live fetch table to the
-  // driver as specialization constants. Part of the pipeline key, so a change
-  // builds the pipelines of the shaders it touches afresh.
-  static constexpr uint32_t fetch_spec_mode_ = 1;
   // files/plume-depthstrip (or the cvar): 1 draws the draws that have no
   // fragment shader with the vertex shader's output-less form. Part of the
   // pipeline key.

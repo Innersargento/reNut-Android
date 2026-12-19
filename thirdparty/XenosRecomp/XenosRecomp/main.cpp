@@ -32,6 +32,9 @@ struct RecompiledShader
     bool isDomainShader = false;
     IDxcBlob* dxil = nullptr;
     std::vector<uint8_t> spirv;
+    // A vertex shader's depth-only form (RENUT_DEPTH_ONLY: no outputs but the
+    // position and the clip distance), for draws that have no fragment shader.
+    std::vector<uint8_t> depthSpirv;
     uint32_t specConstantsMask = 0;
     std::string sourceName;
 
@@ -284,6 +287,26 @@ int main(int argc, char** argv)
 
                 spirv->Release();
 
+#ifdef RENUT_RECOMP
+                if (!recompiler.isPixelShader && !shader.isDomainShader)
+                {
+                    IDxcBlob* depth = dxcCompiler.compile("#define RENUT_DEPTH_ONLY\n" + recompiler.out, false, false, true);
+                    if (depth == nullptr)
+                    {
+                        recordFailure("dxc-spirv-depth-compile-failed");
+                        return;
+                    }
+                    const bool encoded = smolv::Encode(depth->GetBufferPointer(), depth->GetBufferSize(), shader.depthSpirv,
+                        smolv::kEncodeFlagStripDebugInfo);
+                    depth->Release();
+                    if (!encoded)
+                    {
+                        recordFailure("smolv-encode-failed");
+                        return;
+                    }
+                }
+#endif
+
                 size_t currentProgress = ++progress;
                 if ((currentProgress % 10) == 0 || (currentProgress == shaders.size() - 1))
                     fmt::println("Recompiling shaders... {}%", currentProgress / float(shaders.size()) * 100.0f);
@@ -326,10 +349,12 @@ int main(int argc, char** argv)
 
         for (auto& [hash, shader] : shaders)
         {
-            f.println("\t{{ 0x{:X}, {}, {}, {}, {}, {}, {}, {} }},",
+            // The depth-only form follows the shader's own SPIR-V in the blob.
+            f.println("\t{{ 0x{:X}, {}, {}, {}, {}, {}, {}, {}, {}, {} }},",
                 hash, dxil.size(), (shader.dxil != nullptr) ? shader.dxil->GetBufferSize() : 0,
                 spirv.size(), shader.spirv.size(), shader.specConstantsMask,
-                inputElements.size(), shader.inputLayout.size());
+                inputElements.size(), shader.inputLayout.size(),
+                shader.depthSpirv.empty() ? 0 : spirv.size() + shader.spirv.size(), shader.depthSpirv.size());
 
             if (shader.dxil != nullptr)
             {
@@ -338,6 +363,7 @@ int main(int argc, char** argv)
             }
 
             spirv.insert(spirv.end(), shader.spirv.begin(), shader.spirv.end());
+            spirv.insert(spirv.end(), shader.depthSpirv.begin(), shader.depthSpirv.end());
 
             inputElements.insert(inputElements.end(), shader.inputLayout.begin(),
                 shader.inputLayout.end());

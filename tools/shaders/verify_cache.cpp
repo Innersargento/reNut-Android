@@ -83,6 +83,24 @@ int main(int argc, char** argv)
         FILE* file = std::fopen(path, "wb");
         std::fwrite(spirv.data(), 1, spirv.size(), file);
         std::fclose(file);
+
+        // A vertex shader's depth-only form, checked the same way.
+        if (entry.depthSpirvSize)
+        {
+            const uint8_t* depthData = smolv.data() + entry.depthSpirvOffset;
+            std::vector<uint8_t> depth(smolv::GetDecodedBufferSize(depthData, entry.depthSpirvSize));
+            if (depth.empty() || !smolv::Decode(depthData, entry.depthSpirvSize, depth.data(), depth.size()))
+            {
+                std::fprintf(stderr, "%016llX: smol-v decode of the depth-only form failed\n",
+                    (unsigned long long)entry.hash);
+                failures++;
+                continue;
+            }
+            std::snprintf(path, sizeof(path), "%s/%016llX.depth.spv", argv[1], (unsigned long long)entry.hash);
+            file = std::fopen(path, "wb");
+            std::fwrite(depth.data(), 1, depth.size(), file);
+            std::fclose(file);
+        }
     }
 
     // Optionally keep the decompressed smol-v blob: the Android build embeds it

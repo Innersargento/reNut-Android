@@ -23,6 +23,11 @@ struct ShaderCacheEntry
     // shaders.
     uint32_t inputElementOffset;
     uint32_t inputElementCount;
+
+    // A vertex shader's depth-only form (RENUT_DEPTH_ONLY), for draws that have
+    // no fragment shader: a slice of the same blob, empty for the others.
+    uint32_t depthSpirvOffset;
+    uint32_t depthSpirvSize;
 };
 
 extern ShaderCacheEntry g_shaderCacheEntries[];

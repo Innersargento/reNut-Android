@@ -13,6 +13,12 @@
 layout(triangles) in;
 layout(triangle_strip, max_vertices = 4) out;
 
+// The position comes from location 24, where every recompiled vertex shader writes it as well
+// (RENUT_POSITION_VARYING_LOCATION): read from gl_in[], it is not the vertex shader's on Qualcomm's own Adreno
+// driver (Turnip matches the two), and Showdown Town's full-screen passes (vs FCA97507FBB7DE83, a rectangle list)
+// smeared the screen in streaks.
+layout(location = 24) in vec4 iPosition[];
+
 #define INTERPOLATOR(n) \
     layout(location = n) in vec4 i##n[]; \
     layout(location = n) out vec4 o##n;
@@ -41,7 +47,7 @@ INTERPOLATOR(20) INTERPOLATOR(21) INTERPOLATOR(22) INTERPOLATOR(23)
 
 void emitVertex(int v)
 {
-    gl_Position = gl_in[v].gl_Position;
+    gl_Position = iPosition[v];
     COPY_ALL(v)
     EmitVertex();
 }
@@ -52,7 +58,7 @@ void emitRectangle(int corner, int a, int b)
     emitVertex(corner);
     emitVertex(a);
     emitVertex(b);
-    gl_Position = gl_in[a].gl_Position + gl_in[b].gl_Position - gl_in[corner].gl_Position;
+    gl_Position = iPosition[a] + iPosition[b] - iPosition[corner];
     FOURTH_ALL(a, b, corner)
     EmitVertex();
     EndPrimitive();
@@ -60,9 +66,9 @@ void emitRectangle(int corner, int a, int b)
 
 void main()
 {
-    vec2 p0 = gl_in[0].gl_Position.xy / gl_in[0].gl_Position.w;
-    vec2 p1 = gl_in[1].gl_Position.xy / gl_in[1].gl_Position.w;
-    vec2 p2 = gl_in[2].gl_Position.xy / gl_in[2].gl_Position.w;
+    vec2 p0 = iPosition[0].xy / iPosition[0].w;
+    vec2 p1 = iPosition[1].xy / iPosition[1].w;
+    vec2 p2 = iPosition[2].xy / iPosition[2].w;
     float d01 = dot(p1 - p0, p1 - p0);
     float d02 = dot(p2 - p0, p2 - p0);
     float d12 = dot(p2 - p1, p2 - p1);

@@ -1986,12 +1986,28 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     #endif
 
         out += "\tout float4 oPos : SV_Position";
+    #ifdef RENUT_RECOMP
+        // The depth-only form (RENUT_DEPTH_ONLY), for draws that have no
+        // fragment shader, has none of the outputs below but the clip
+        // distance: they become locals, and the driver's compiler drops the
+        // work that fed them. It cannot do that on its own - with no fragment
+        // shader in the pipeline it has nothing to prune them against - and
+        // the shadow maps were 46% of the draws of a town scene.
+        out += "\n#ifndef RENUT_DEPTH_ONLY\n";
+    #endif
 
         for (auto& [usage, usageIndex] : INTERPOLATORS)
             print(",\n\tout float4 o{0}{1} : {2}{1}", USAGE_VARIABLES[uint32_t(usage)], usageIndex, USAGE_SEMANTICS[uint32_t(usage)]);
     #ifdef RENUT_RECOMP
         // Declared last so it takes RENUT_POINT_SPRITE_LOCATION.
         out += ",\n\tout float4 oPointSprite : POINTSPRITE";
+        // The position again at an ordinary location (the next one,
+        // RENUT_POSITION_VARYING_LOCATION), where the host's geometry shader
+        // reads it: read from gl_in[], it is not the vertex shader's on
+        // Qualcomm's own Adreno driver, and the full-screen passes drawn as
+        // rectangle lists smeared the screen in streaks.
+        out += ",\n\tout float4 oPosVarying : POSITIONVARYING";
+        out += "\n#endif\n";
         // The guest's user clip planes (PA_CL_UCP_*), for the passes that ask
         // for them - N&B's quarter-resolution mirrored pass clips at a plane.
         out += ",\n\tout float oClipDistance : SV_ClipDistance0";
@@ -2000,6 +2016,17 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
     out += ")\n";
     out += "{\n";
+#ifdef RENUT_RECOMP
+    if (!isPixelShader)
+    {
+        out += "#ifdef RENUT_DEPTH_ONLY\n";
+        for (auto& [usage, usageIndex] : INTERPOLATORS)
+            println("\tfloat4 o{}{};", USAGE_VARIABLES[uint32_t(usage)], usageIndex);
+        out += "\tfloat4 oPointSprite;\n";
+        out += "\tfloat4 oPosVarying;\n";
+        out += "#endif\n";
+    }
+#endif
 
 #ifdef UNLEASHED_RECOMP
     if (hasMtxProjection)
@@ -2864,6 +2891,11 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                     else
                 #endif
                     {
+                    #ifdef RENUT_RECOMP
+                        // What the position holds when the shader returns.
+                        if (!isPixelShader)
+                            out += "oPosVarying = renutPositionVarying(oPos); ";
+                    #endif
                         out += "return;\n";
                     }
                 }
@@ -2951,6 +2983,9 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         }
         specConstantsMask |= (first << 8) | (last << 16);
     }
+    // A shader whose control flow runs off the end returns here.
+    if (!isPixelShader)
+        out += "\toPosVarying = renutPositionVarying(oPos);\n";
 #endif
 
     out += "}";

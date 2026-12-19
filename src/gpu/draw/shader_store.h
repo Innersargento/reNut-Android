@@ -9,23 +9,12 @@ namespace renut::gpu {
 // One recompiled shader, shared by every bound variant of it.
 struct CompiledShader {
   std::unique_ptr<RenderShader> module;
-  // The same module with its live vertex fetch table read from specialization
-  // constants instead of the uniform block (spirv_rewrites.h). Only vertex
-  // and domain shaders with live fetches have one.
-  std::unique_ptr<RenderShader> fetch_spec_module;
-  // The vertex shader's two forms again without its interpolant outputs
-  // (spirv_rewrites.h), for draws that have no fragment shader.
+  // A vertex shader's form without its interpolant outputs (RENUT_DEPTH_ONLY),
+  // for draws that have no fragment shader.
   std::unique_ptr<RenderShader> depth_module;
-  std::unique_ptr<RenderShader> depth_fetch_spec_module;
   std::vector<std::pair<uint32_t, bool>> inputs;  // vertex shaders only
-  // Its boolean registers are read from the shared block rather than
-  // specialized on (spirv_rewrites.h), so they stay out of the pipeline.
-  bool dynamic_bools = false;
   bool failed = false;
 };
-
-// Specialization constant ids 64 + slot * 4 + word hold the live fetch table.
-constexpr uint32_t kFetchSpecBase = 64;
 
 // A vertex element as the bound microcode fetches it.
 struct LiveElement {
@@ -51,14 +40,13 @@ class HostShader : public Shader {
   const ShaderCacheEntry* entry = nullptr;
   uint64_t entry_hash = 0;
   CompiledShader* compiled = nullptr;
-  int8_t dynamic_bools_cache = -1;
   bool texture_mask_decoded = false;
   bool bool_mask_decoded = false;
   bool elements_decoded = false;
   // Texture fetch constants this shader reads; ~0 until TextureMask ran.
   uint32_t texture_mask = 0;
   // Boolean registers the control flow tests, a bit per register in words of
-  // 32; the pipeline is specialized on these (RENUT_SPEC_BOOLS_BASE).
+  // 32; the Hi-Z model is specialized on these.
   uint32_t bool_mask[8] = {};
   // The container of the shader object this was loaded for (0: not known), when its microcode is
   // that container's own; `entry` is then the container's, not the first one the keys find.
@@ -122,10 +110,10 @@ class ShaderStore {
     return Find(ucode_hash, loose_hash, RENUT_DOMAIN_SHADER_HASH_TAG);
   }
 
-  CompiledShader* Build(RenderDevice* device, const ShaderCacheEntry* entry, bool vertex, bool fetch_spec = false) {
+  CompiledShader* Build(RenderDevice* device, const ShaderCacheEntry* entry, bool vertex) {
     CompiledShader& compiled = compiled_[entry];
     if (compiled.module || compiled.failed) return compiled.failed ? nullptr : &compiled;
-    return BuildModules(device, entry, vertex, fetch_spec, compiled) ? &compiled : nullptr;
+    return BuildModules(device, entry, vertex, compiled) ? &compiled : nullptr;
   }
 
   // The entry of a container hash (ShaderCacheEntry::hash), domain forms included.
@@ -145,16 +133,13 @@ class ShaderStore {
     return FindContainer(container ^ tag);
   }
 
-  // Makes a shader's modules into `compiled`. Also used on their own by the
-  // pipeline precompilation, whose threads must not touch the store: the
-  // driver keys its cache by the SPIR-V, so the same transformations give
-  // pipelines the draws find there.
-  static bool BuildModules(RenderDevice* device, const ShaderCacheEntry* entry, bool vertex, bool fetch_spec,
-                           CompiledShader& compiled) {
-    const uint8_t* data = g_spirvCache + entry->spirvOffset;
-    size_t size = smolv::GetDecodedBufferSize(data, entry->spirvSize);
-    std::vector<uint32_t> spirv((size + 3) / 4);
-    if (!size || !smolv::Decode(data, entry->spirvSize, spirv.data(), size)) {
+  // Makes a shader's modules into `compiled`: its SPIR-V and, for a vertex
+  // shader, its depth-only form, both as the shader tool made them. Also used
+  // on their own by the pipeline precompilation, whose threads must not touch
+  // the store.
+  static bool BuildModules(RenderDevice* device, const ShaderCacheEntry* entry, bool vertex, CompiledShader& compiled) {
+    std::vector<uint32_t> spirv;
+    if (!Decode(entry->spirvOffset, entry->spirvSize, spirv)) {
       compiled.failed = true;
       return false;
     }
@@ -169,64 +154,39 @@ class ShaderStore {
         const long bytes = std::ftell(file);
         std::fseek(file, 0, SEEK_SET);
         if (bytes > 0 && bytes % 4 == 0) {
-          spirv.assign(size_t(bytes) / 4, 0);
-          if (std::fread(spirv.data(), 1, size_t(bytes), file) == size_t(bytes)) {
-            size = size_t(bytes);
+          std::vector<uint32_t> replaced(size_t(bytes) / 4, 0);
+          if (std::fread(replaced.data(), 1, size_t(bytes), file) == size_t(bytes)) {
+            spirv = std::move(replaced);
             REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume shader {:016X} replaced by {} ({} bytes)", entry->hash, path, bytes);
           }
         }
         std::fclose(file);
       }
     }
-    // The boolean registers from the shared block (set 4, binding 8, where the
-    // host writes them every draw) instead of specialization constants: one
-    // pipeline for every combination of them a scene shows was most of what a
-    // first visit compiled. A module of another shape keeps them specialized.
-    {
-      std::vector<uint32_t> dynamic = renut::MakeBooleansDynamic(spirv, 4, 8, RENUT_SHARED_BOOLEANS_OFFSET / 16,
-                                                                 RENUT_SPEC_BOOLS_BASE);
-      if (!dynamic.empty()) {
-        spirv = std::move(dynamic);
-        size = spirv.size() * 4;
-        compiled.dynamic_bools = true;
-      }
-    }
-    compiled.module = device->createShader(spirv.data(), size, "main", RenderShaderFormat::SPIRV);
+    compiled.module = device->createShader(spirv.data(), spirv.size() * 4, "main", RenderShaderFormat::SPIRV);
     if (!compiled.module) {
       compiled.failed = true;
       return false;
     }
-    if (vertex) compiled.inputs = ReflectInputs(spirv);
-    std::vector<uint32_t> specialized;
-    if (fetch_spec) {
-      // The table starts after the loop constants in the cold block (set 4,
-      // binding 9), whose first entry sits right after the hot block.
-      specialized = renut::SpecializeFetchTable(
-          spirv, 4, 9, (RENUT_SHARED_FETCH_OFFSET - RENUT_SHARED_HOT_SIZE) / 16, RENUT_LIVE_FETCH_COUNT,
-          kFetchSpecBase);
-      if (!specialized.empty()) {
-        compiled.fetch_spec_module =
-            device->createShader(specialized.data(), specialized.size() * 4, "main", RenderShaderFormat::SPIRV);
-      }
-    }
     if (vertex) {
-      std::vector<uint32_t> stripped = renut::StripVertexOutputs(spirv);
-      if (!stripped.empty()) {
-        compiled.depth_module =
-            device->createShader(stripped.data(), stripped.size() * 4, "main", RenderShaderFormat::SPIRV);
-        if (!specialized.empty()) {
-          std::vector<uint32_t> both = renut::StripVertexOutputs(specialized);
-          if (!both.empty()) {
-            compiled.depth_fetch_spec_module =
-                device->createShader(both.data(), both.size() * 4, "main", RenderShaderFormat::SPIRV);
-          }
-        }
+      compiled.inputs = ReflectInputs(spirv);
+      std::vector<uint32_t> depth;
+      if (entry->depthSpirvSize && Decode(entry->depthSpirvOffset, entry->depthSpirvSize, depth)) {
+        compiled.depth_module = device->createShader(depth.data(), depth.size() * 4, "main", RenderShaderFormat::SPIRV);
       }
     }
     return true;
   }
 
  private:
+  // A slice of the smol-v blob as SPIR-V words.
+  static bool Decode(uint32_t offset, uint32_t size, std::vector<uint32_t>& out) {
+    const uint8_t* data = g_spirvCache + offset;
+    const size_t bytes = smolv::GetDecodedBufferSize(data, size);
+    out.assign((bytes + 3) / 4, 0);
+    return bytes && smolv::Decode(data, size, out.data(), bytes);
+  }
+
   const ShaderCacheEntry* Find(uint64_t ucode_hash, uint64_t loose_hash, uint64_t tag) const {
     if (const ShaderCacheEntry* entry = Lookup(by_ucode_, ucode_hash, tag)) return entry;
     return Lookup(by_loose_, loose_hash, tag);

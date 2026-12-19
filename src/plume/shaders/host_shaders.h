@@ -10,8 +10,7 @@ extern const uint32_t k_patch_expand_comp[2492];  // patch_expand.comp
 extern const uint32_t k_patch_levels_comp[1774];  // patch_levels.comp
 extern const uint32_t k_present_frag[216];  // present.frag
 extern const uint32_t k_present_vert[350];  // present.vert
-extern const uint32_t k_rect_list_geom[3171];  // rect_list.geom
-extern const uint32_t k_rect_list_position_geom[3096];  // rect_list_position.geom
+extern const uint32_t k_rect_list_geom[3096];  // rect_list.geom
 extern const uint32_t k_sgsr2_convert_comp[2717];  // sgsr2_convert.comp
 extern const uint32_t k_sgsr2_depth_comp[2284];  // sgsr2_depth.comp
 extern const uint32_t k_sgsr2_motion_frag[400];  // sgsr2_motion.frag

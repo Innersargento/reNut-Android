@@ -101,6 +101,9 @@
 #define RENUT_LIVE_FETCH_LOCATION        0xFE
 // A live fetch's second word carries its stride in the low 16 bits and, in
 // bits 16..27, the component remap of RENUT_SHARED_REMAP_OFFSET for it.
+// The table reaches the shaders as specialization constants
+// (RENUT_SPEC_FETCH_BASE); its place in the block is kept, unread, so that
+// the layout does not move.
 #define RENUT_SHARED_FETCH_OFFSET        (RENUT_SHARED_LOOP_OFFSET + RENUT_LOOP_CONSTANT_COUNT * 16)  // 1280 .. 1791
 // Point sprites. A float4 in guest pixels - PA_SU_POINT_SIZE's width and
 // height, the diameter used when the vertex shader writes none, then
@@ -126,8 +129,9 @@
 // for the locations the vertex shaders can have (0..23). See g_SpecInputRemap0.
 #define RENUT_SPEC_INPUT_REMAP_BASE      16
 #define RENUT_SPEC_INPUT_REMAP_LOCATIONS 24
-// The boolean registers, a word of 32 each: id RENUT_SPEC_BOOLS_BASE + word.
-#define RENUT_SPEC_BOOLS_BASE            40
+// The live vertex fetch table (see vfetchLive), a uint4 per slot: id
+// RENUT_SPEC_FETCH_BASE + slot * 4 + word. Ids 40..47 are unused.
+#define RENUT_SPEC_FETCH_BASE            64
 #define RENUT_SHARED_REMAP_OFFSET        (RENUT_SHARED_EXPORT_OFFSET + RENUT_EXPORT_RANGE_COUNT * 16)  // 1952 .. 2079
 // User clip planes: PA_CL_UCP_0..5 in the guest's clip space, then the mask
 // of enabled ones (PA_CL_CLIP_CNTL.ucp_ena, zero under clip_disable). A vertex
@@ -161,6 +165,18 @@
 // shader reads a negative .x as "this is a point" and .zw as the coordinate
 // inside it, the way the Xenos hands them over in its param-gen register.
 #define RENUT_POINT_SPRITE_LOCATION      23
+// The location after it: the vertex shader's position once more, as it
+// returns, for the host's rectangle-list geometry shader (rect_list.geom).
+// Not in the depth-only form, which no geometry shader reads.
+#define RENUT_POSITION_VARYING_LOCATION  24
+// What it holds: the position as SV_Position leaves the shader. The vertex
+// shaders are compiled with -fvk-invert-y, which negates SV_Position's y on its
+// way out and leaves every other output as it is.
+#ifdef __spirv__
+#define renutPositionVarying(P) float4((P).x, -(P).y, (P).zw)
+#else
+#define renutPositionVarying(P) (P)
+#endif
 
 // SPIR-V vertex input locations, shared with the host input-layout builder. A
 // semantic missing here gets no location from the emitter, and the recompiler
@@ -475,21 +491,47 @@ float4 g_PixelShaderConstantRel(uint index) { return g_PixelShaderConstant(index
 [[vk::constant_id(38)]] const uint g_SpecInputRemap22 = 0;
 [[vk::constant_id(39)]] const uint g_SpecInputRemap23 = 0;
 
-// The boolean registers, as specialization constants too: id
-// RENUT_SPEC_BOOLS_BASE + word, bit n % 32 of word n / 32. The host keys each
-// pipeline on the bits its two shaders test (and leaves the rest zero), so the
-// driver drops the branches a draw does not take. The lit material tests
-// sixteen of them for eight chained point lights and its shadow cascades; read
-// as uniforms, every draw carried all of that code, ~1,100 instructions.
-[[vk::constant_id(40)]] const uint g_SpecBools0 = 0;
-[[vk::constant_id(41)]] const uint g_SpecBools1 = 0;
-[[vk::constant_id(42)]] const uint g_SpecBools2 = 0;
-[[vk::constant_id(43)]] const uint g_SpecBools3 = 0;
-[[vk::constant_id(44)]] const uint g_SpecBools4 = 0;
-[[vk::constant_id(45)]] const uint g_SpecBools5 = 0;
-[[vk::constant_id(46)]] const uint g_SpecBools6 = 0;
-[[vk::constant_id(47)]] const uint g_SpecBools7 = 0;
-#define g_SpecBoolWord(w) ((w) == 0 ? g_SpecBools0 : (w) == 1 ? g_SpecBools1 :                            (w) == 2 ? g_SpecBools2 : (w) == 3 ? g_SpecBools3 :                            (w) == 4 ? g_SpecBools4 : (w) == 5 ? g_SpecBools5 :                            (w) == 6 ? g_SpecBools6 : g_SpecBools7)
+// The live vertex fetch table, slot k at RENUT_SPEC_FETCH_BASE + k * 4: what a
+// vfetchLive reads - stream, format, stride, offset, exponent scale - comes
+// from the shader's own vfetch instructions, the same on every draw, so the
+// host keys the pipeline on it anyway. Fixed at pipeline creation, the switch
+// over the data formats folds to the one that is used and the loads of the
+// fetch sites stop waiting for one another (the vertex shaders with live
+// fetches cost 25-34 us a draw read from the uniform block, against 11-15 us
+// for the ones without).
+[[vk::constant_id(64)]] const uint g_SpecFetch0_0 = 0; [[vk::constant_id(65)]] const uint g_SpecFetch0_1 = 0; [[vk::constant_id(66)]] const uint g_SpecFetch0_2 = 0; [[vk::constant_id(67)]] const uint g_SpecFetch0_3 = 0;
+[[vk::constant_id(68)]] const uint g_SpecFetch1_0 = 0; [[vk::constant_id(69)]] const uint g_SpecFetch1_1 = 0; [[vk::constant_id(70)]] const uint g_SpecFetch1_2 = 0; [[vk::constant_id(71)]] const uint g_SpecFetch1_3 = 0;
+[[vk::constant_id(72)]] const uint g_SpecFetch2_0 = 0; [[vk::constant_id(73)]] const uint g_SpecFetch2_1 = 0; [[vk::constant_id(74)]] const uint g_SpecFetch2_2 = 0; [[vk::constant_id(75)]] const uint g_SpecFetch2_3 = 0;
+[[vk::constant_id(76)]] const uint g_SpecFetch3_0 = 0; [[vk::constant_id(77)]] const uint g_SpecFetch3_1 = 0; [[vk::constant_id(78)]] const uint g_SpecFetch3_2 = 0; [[vk::constant_id(79)]] const uint g_SpecFetch3_3 = 0;
+[[vk::constant_id(80)]] const uint g_SpecFetch4_0 = 0; [[vk::constant_id(81)]] const uint g_SpecFetch4_1 = 0; [[vk::constant_id(82)]] const uint g_SpecFetch4_2 = 0; [[vk::constant_id(83)]] const uint g_SpecFetch4_3 = 0;
+[[vk::constant_id(84)]] const uint g_SpecFetch5_0 = 0; [[vk::constant_id(85)]] const uint g_SpecFetch5_1 = 0; [[vk::constant_id(86)]] const uint g_SpecFetch5_2 = 0; [[vk::constant_id(87)]] const uint g_SpecFetch5_3 = 0;
+[[vk::constant_id(88)]] const uint g_SpecFetch6_0 = 0; [[vk::constant_id(89)]] const uint g_SpecFetch6_1 = 0; [[vk::constant_id(90)]] const uint g_SpecFetch6_2 = 0; [[vk::constant_id(91)]] const uint g_SpecFetch6_3 = 0;
+[[vk::constant_id(92)]] const uint g_SpecFetch7_0 = 0; [[vk::constant_id(93)]] const uint g_SpecFetch7_1 = 0; [[vk::constant_id(94)]] const uint g_SpecFetch7_2 = 0; [[vk::constant_id(95)]] const uint g_SpecFetch7_3 = 0;
+[[vk::constant_id(96)]] const uint g_SpecFetch8_0 = 0; [[vk::constant_id(97)]] const uint g_SpecFetch8_1 = 0; [[vk::constant_id(98)]] const uint g_SpecFetch8_2 = 0; [[vk::constant_id(99)]] const uint g_SpecFetch8_3 = 0;
+[[vk::constant_id(100)]] const uint g_SpecFetch9_0 = 0; [[vk::constant_id(101)]] const uint g_SpecFetch9_1 = 0; [[vk::constant_id(102)]] const uint g_SpecFetch9_2 = 0; [[vk::constant_id(103)]] const uint g_SpecFetch9_3 = 0;
+[[vk::constant_id(104)]] const uint g_SpecFetch10_0 = 0; [[vk::constant_id(105)]] const uint g_SpecFetch10_1 = 0; [[vk::constant_id(106)]] const uint g_SpecFetch10_2 = 0; [[vk::constant_id(107)]] const uint g_SpecFetch10_3 = 0;
+[[vk::constant_id(108)]] const uint g_SpecFetch11_0 = 0; [[vk::constant_id(109)]] const uint g_SpecFetch11_1 = 0; [[vk::constant_id(110)]] const uint g_SpecFetch11_2 = 0; [[vk::constant_id(111)]] const uint g_SpecFetch11_3 = 0;
+[[vk::constant_id(112)]] const uint g_SpecFetch12_0 = 0; [[vk::constant_id(113)]] const uint g_SpecFetch12_1 = 0; [[vk::constant_id(114)]] const uint g_SpecFetch12_2 = 0; [[vk::constant_id(115)]] const uint g_SpecFetch12_3 = 0;
+[[vk::constant_id(116)]] const uint g_SpecFetch13_0 = 0; [[vk::constant_id(117)]] const uint g_SpecFetch13_1 = 0; [[vk::constant_id(118)]] const uint g_SpecFetch13_2 = 0; [[vk::constant_id(119)]] const uint g_SpecFetch13_3 = 0;
+[[vk::constant_id(120)]] const uint g_SpecFetch14_0 = 0; [[vk::constant_id(121)]] const uint g_SpecFetch14_1 = 0; [[vk::constant_id(122)]] const uint g_SpecFetch14_2 = 0; [[vk::constant_id(123)]] const uint g_SpecFetch14_3 = 0;
+[[vk::constant_id(124)]] const uint g_SpecFetch15_0 = 0; [[vk::constant_id(125)]] const uint g_SpecFetch15_1 = 0; [[vk::constant_id(126)]] const uint g_SpecFetch15_2 = 0; [[vk::constant_id(127)]] const uint g_SpecFetch15_3 = 0;
+[[vk::constant_id(128)]] const uint g_SpecFetch16_0 = 0; [[vk::constant_id(129)]] const uint g_SpecFetch16_1 = 0; [[vk::constant_id(130)]] const uint g_SpecFetch16_2 = 0; [[vk::constant_id(131)]] const uint g_SpecFetch16_3 = 0;
+[[vk::constant_id(132)]] const uint g_SpecFetch17_0 = 0; [[vk::constant_id(133)]] const uint g_SpecFetch17_1 = 0; [[vk::constant_id(134)]] const uint g_SpecFetch17_2 = 0; [[vk::constant_id(135)]] const uint g_SpecFetch17_3 = 0;
+[[vk::constant_id(136)]] const uint g_SpecFetch18_0 = 0; [[vk::constant_id(137)]] const uint g_SpecFetch18_1 = 0; [[vk::constant_id(138)]] const uint g_SpecFetch18_2 = 0; [[vk::constant_id(139)]] const uint g_SpecFetch18_3 = 0;
+[[vk::constant_id(140)]] const uint g_SpecFetch19_0 = 0; [[vk::constant_id(141)]] const uint g_SpecFetch19_1 = 0; [[vk::constant_id(142)]] const uint g_SpecFetch19_2 = 0; [[vk::constant_id(143)]] const uint g_SpecFetch19_3 = 0;
+[[vk::constant_id(144)]] const uint g_SpecFetch20_0 = 0; [[vk::constant_id(145)]] const uint g_SpecFetch20_1 = 0; [[vk::constant_id(146)]] const uint g_SpecFetch20_2 = 0; [[vk::constant_id(147)]] const uint g_SpecFetch20_3 = 0;
+[[vk::constant_id(148)]] const uint g_SpecFetch21_0 = 0; [[vk::constant_id(149)]] const uint g_SpecFetch21_1 = 0; [[vk::constant_id(150)]] const uint g_SpecFetch21_2 = 0; [[vk::constant_id(151)]] const uint g_SpecFetch21_3 = 0;
+[[vk::constant_id(152)]] const uint g_SpecFetch22_0 = 0; [[vk::constant_id(153)]] const uint g_SpecFetch22_1 = 0; [[vk::constant_id(154)]] const uint g_SpecFetch22_2 = 0; [[vk::constant_id(155)]] const uint g_SpecFetch22_3 = 0;
+[[vk::constant_id(156)]] const uint g_SpecFetch23_0 = 0; [[vk::constant_id(157)]] const uint g_SpecFetch23_1 = 0; [[vk::constant_id(158)]] const uint g_SpecFetch23_2 = 0; [[vk::constant_id(159)]] const uint g_SpecFetch23_3 = 0;
+[[vk::constant_id(160)]] const uint g_SpecFetch24_0 = 0; [[vk::constant_id(161)]] const uint g_SpecFetch24_1 = 0; [[vk::constant_id(162)]] const uint g_SpecFetch24_2 = 0; [[vk::constant_id(163)]] const uint g_SpecFetch24_3 = 0;
+[[vk::constant_id(164)]] const uint g_SpecFetch25_0 = 0; [[vk::constant_id(165)]] const uint g_SpecFetch25_1 = 0; [[vk::constant_id(166)]] const uint g_SpecFetch25_2 = 0; [[vk::constant_id(167)]] const uint g_SpecFetch25_3 = 0;
+[[vk::constant_id(168)]] const uint g_SpecFetch26_0 = 0; [[vk::constant_id(169)]] const uint g_SpecFetch26_1 = 0; [[vk::constant_id(170)]] const uint g_SpecFetch26_2 = 0; [[vk::constant_id(171)]] const uint g_SpecFetch26_3 = 0;
+[[vk::constant_id(172)]] const uint g_SpecFetch27_0 = 0; [[vk::constant_id(173)]] const uint g_SpecFetch27_1 = 0; [[vk::constant_id(174)]] const uint g_SpecFetch27_2 = 0; [[vk::constant_id(175)]] const uint g_SpecFetch27_3 = 0;
+[[vk::constant_id(176)]] const uint g_SpecFetch28_0 = 0; [[vk::constant_id(177)]] const uint g_SpecFetch28_1 = 0; [[vk::constant_id(178)]] const uint g_SpecFetch28_2 = 0; [[vk::constant_id(179)]] const uint g_SpecFetch28_3 = 0;
+[[vk::constant_id(180)]] const uint g_SpecFetch29_0 = 0; [[vk::constant_id(181)]] const uint g_SpecFetch29_1 = 0; [[vk::constant_id(182)]] const uint g_SpecFetch29_2 = 0; [[vk::constant_id(183)]] const uint g_SpecFetch29_3 = 0;
+[[vk::constant_id(184)]] const uint g_SpecFetch30_0 = 0; [[vk::constant_id(185)]] const uint g_SpecFetch30_1 = 0; [[vk::constant_id(186)]] const uint g_SpecFetch30_2 = 0; [[vk::constant_id(187)]] const uint g_SpecFetch30_3 = 0;
+[[vk::constant_id(188)]] const uint g_SpecFetch31_0 = 0; [[vk::constant_id(189)]] const uint g_SpecFetch31_1 = 0; [[vk::constant_id(190)]] const uint g_SpecFetch31_2 = 0; [[vk::constant_id(191)]] const uint g_SpecFetch31_3 = 0;
+#define renutFetchEntry(K) uint4(g_SpecFetch##K##_0, g_SpecFetch##K##_1, g_SpecFetch##K##_2, g_SpecFetch##K##_3)
 
 #define g_SwappedTexcoords    g_SpecSwappedTexcoords
 #define g_SwappedNormals      g_SpecSwappedNormals
@@ -695,9 +737,10 @@ float4 vfetchStreamFormat(uint stream, float index, uint strideBytes, uint offse
 // format, stride and offset of the live (bind-time patched) instruction.
 float4 renutRemap(float4 value, uint code);
 
-float4 vfetchLive(uint k, float index)
+// `k` is the slot as a literal: the recompiler prints the number.
+#define vfetchLive(K, INDEX) vfetchLiveEntry(renutFetchEntry(K), (INDEX))
+float4 vfetchLiveEntry(uint4 d, float index)
 {
-    uint4 d = renutSharedU4(RENUT_SHARED_FETCH_OFFSET + k * 16);
     float4 value = vfetchStreamFormat(d.x & 0xFF, index, d.y & 0xFFFF, d.z, (d.x >> 8) & 0xFF, (d.x >> 16) & 0xFF, asfloat(d.w));
     return renutRemap(value, (d.y >> 16) & 0xFFF);
 }
@@ -776,11 +819,12 @@ uint g_SpecConstants();
 
 #ifdef RENUT_RECOMP
 // Test Xenos boolean register N in the unified VS(0..127)/PS(128..255) file.
-#ifdef __spirv__
-#define BOOL_BIT(n) ((g_SpecBoolWord((n) / 32u) & (1u << ((n) & 31u))) != 0)
-#else
+// Read where the host writes them every draw (RENUT_SHARED_BOOLEANS_OFFSET),
+// not specialized on: each combination of bits a pair of shaders saw was a
+// program the driver compiled from scratch (a walk through Showdown Town asked
+// for 9,769 programs, 2,715 without them), and specializing them was measured
+// to buy no GPU time (26/09).
 #define BOOL_BIT(n) ((g_Booleans((n) / 32u) & (1u << ((n) & 31u))) != 0)
-#endif
 
 // The radius in host NDC of the sprite a point becomes. `size` is the diameter
 // the vertex shader exported in guest pixels, or -1 if it exported none; as on

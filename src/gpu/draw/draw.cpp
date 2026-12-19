@@ -125,7 +125,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     caller->indices += index_count;
     caller->depth_only += !color_pass;
   }
-  if (!vs->compiled) vs->compiled = backend.pipelines.store_->Build(backend.device_, vs->entry, true, true);
+  if (!vs->compiled) vs->compiled = backend.pipelines.store_->Build(backend.device_, vs->entry, true);
   if (ps && !ps->compiled) ps->compiled = backend.pipelines.store_->Build(backend.device_, ps->entry, false);
   if (!vs->compiled || (ps && !ps->compiled)) {
     ++backend.stats_.bad_shader;
@@ -174,7 +174,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
         }
         if (!vs->domain_entry) vs->domain_entry = backend.pipelines.store_->FindDomain(vs->ucode_key, vs->loose_key);
         if (vs->domain_entry) {
-          vs->domain_compiled = backend.pipelines.store_->Build(backend.device_, vs->domain_entry, false, true);
+          vs->domain_compiled = backend.pipelines.store_->Build(backend.device_, vs->domain_entry, false);
           std::vector<LiveElement> unused;
           DecodeLiveElements(*vs, vs->domain_entry, unused, vs->domain_live_fetches);
         }
@@ -933,9 +933,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
       Trace("{}", line);
     }
   }
-  for (const auto& [k, entry] : patch_list ? vs->domain_live_fetches : vs->live_fetches) {
-    std::memcpy(sh + RENUT_SHARED_FETCH_OFFSET + k * 16, entry.data(), 16);
-  }
   bool zero_used = false;
   // A patch draw has one input: where in its patch the generated vertex sits.
   // What the guest's shader fetches, it fetches by patch index through the
@@ -1400,37 +1397,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   for (uint32_t i = 0; i < RENUT_SPEC_INPUT_REMAP_LOCATIONS; ++i) {
     if (input_remap[i]) spec_constants.emplace_back(RENUT_SPEC_INPUT_REMAP_BASE + i, input_remap[i]);
   }
-  // The boolean registers the two shaders branch on, and only those: a
-  // register neither tests stays out of the key, so it cannot multiply the
-  // pipelines of shaders that ignore it.
-  auto bools_of = [](HostShader* shader) -> const uint32_t* {
-    if (!shader) return nullptr;
-    if (!shader->bool_mask_decoded) {
-      shader->AnalyzeUcode();
-      std::memcpy(shader->bool_mask, shader->bool_bitmap(), sizeof(shader->bool_mask));
-      shader->bool_mask_decoded = true;
-    }
-    return shader->bool_mask;
-  };
-  // A shader that reads them from the shared block adds none.
-  // (the answer for the shader's own compiled form is kept on the shader: it was two dependent loads a draw)
-  auto dynamic_bools = [](HostShader* shader) {
-    if (shader->dynamic_bools_cache < 0 && shader->compiled) shader->dynamic_bools_cache = shader->compiled->dynamic_bools;
-    return shader->dynamic_bools_cache > 0;
-  };
-  const CompiledShader* vs_module = patch_list ? vs->domain_compiled : nullptr;
-  const bool vs_dynamic = patch_list ? vs_module && vs_module->dynamic_bools : dynamic_bools(vs);
-  const uint32_t* vs_bools = vs_dynamic ? nullptr : bools_of(vs);
-  const uint32_t* ps_bools = ps && dynamic_bools(ps) ? nullptr : bools_of(ps);
-  for (uint32_t word = 0; word < 8 && (vs_bools || ps_bools); ++word) {
-    const uint32_t tested = (vs_bools ? vs_bools[word] : 0) | (ps_bools ? ps_bools[word] : 0);
-    const uint32_t value = regs.bools[word] & tested;
-    if (value) spec_constants.emplace_back(RENUT_SPEC_BOOLS_BASE + word, value);
-  }
-  // The live vertex fetch table, if the shader's module has a form that reads
-  // it from specialization constants (spirv_rewrites.h): what the table holds
-  // comes from the shader's own vfetch instructions, so it is the same on every
-  // draw that uses this shader and adds no pipelines of its own.
   CompiledShader* vertex_compiled = patch_list ? vs->domain_compiled : vs->compiled;
   const bool point_indexed = index_buffer_info && index_buffer_info->guest_base;
   const bool point_sprite = point_list && ps != nullptr && !point_indexed;
@@ -1441,14 +1407,16 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     cull = RenderCullMode::NONE;
     for (auto& s : input_slots) s.classification = RenderInputSlotClassification::PER_INSTANCE_DATA;
   }
-  const bool fetch_spec = backend.swap.fetch_spec_mode_ && vertex_compiled && vertex_compiled->fetch_spec_module;
-  // The table is the same on every draw of the shader. With key reuse the key
+  // The live vertex fetch table, as specialization constants
+  // (RENUT_SPEC_FETCH_BASE): what it holds comes from the shader's own vfetch
+  // instructions, so it is the same on every draw that uses this shader and
+  // adds no pipelines of its own. With key reuse the key
   // takes one hash of it (made once, kept on the shader) and the constants
   // themselves are laid into spec_constants only when a pipeline has to be
   // made - at the position they had, so the driver's cache sees the same list.
   const auto& fetch_table = patch_list ? vs->domain_live_fetches : vs->live_fetches;
   uint64_t fetch_table_hash = 0;
-  if (fetch_spec) {
+  if (!fetch_table.empty()) {
     if (backend.swap.key_reuse_) {
       uint64_t& cached = vs->fetch_spec_hash[patch_list ? 1 : 0];
       if (!cached) {
@@ -1456,7 +1424,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
         for (const auto& [slot, entry] : fetch_table) {
           for (uint32_t word = 0; word < 4; ++word) {
             if (entry[word]) {
-              const uint32_t pair[2] = {kFetchSpecBase + slot * 4 + word, entry[word]};
+              const uint32_t pair[2] = {RENUT_SPEC_FETCH_BASE + slot * 4 + word, entry[word]};
               h = XXH3_64bits_withSeed(pair, sizeof(pair), h);
             }
           }
@@ -1467,7 +1435,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     } else {
       for (const auto& [slot, entry] : fetch_table) {
         for (uint32_t word = 0; word < 4; ++word) {
-          if (entry[word]) spec_constants.emplace_back(kFetchSpecBase + slot * 4 + word, entry[word]);
+          if (entry[word]) spec_constants.emplace_back(RENUT_SPEC_FETCH_BASE + slot * 4 + word, entry[word]);
         }
       }
     }
@@ -1540,15 +1508,8 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     key_bytes.Put(depth_bias);
     key_bytes.Put(depth_slope);
   }
-  // Where the boolean registers' values sit in the key, so the family key can
-  // blank them.
-  std::array<size_t, 8> bool_spans;
-  uint32_t bool_span_count = 0;
   for (const RenderSpecConstant& c : spec_constants) {
     key_bytes.Put(c.index);
-    if (c.index >= RENUT_SPEC_BOOLS_BASE && c.index < RENUT_SPEC_BOOLS_BASE + 8 && bool_span_count < 8) {
-      bool_spans[bool_span_count++] = key_bytes.size;
-    }
     key_bytes.Put(c.value);
   }
   if (fetch_table_hash) key_bytes.Put(fetch_table_hash);
@@ -1557,13 +1518,13 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   const bool plain_draw = !rect_list && !point_list && !patch_list;
   // A draw with no fragment shader reads none of the vertex shader's outputs
   // but its position, so it can have the form that does not write them
-  // (spirv_rewrites.h).
+  // (RENUT_DEPTH_ONLY).
   RenderShader* depth_module = nullptr;
   if (backend.swap.depth_strip_mode_ && !ps && plain_draw && vertex_compiled) {
-    depth_module = fetch_spec ? vertex_compiled->depth_fetch_spec_module.get() : vertex_compiled->depth_module.get();
+    depth_module = vertex_compiled->depth_module.get();
   }
   const bool depth_strip = depth_module != nullptr;
-  key_bytes.Put(uint8_t(fetch_spec | (depth_strip << 1)));
+  key_bytes.Put(uint8_t(depth_strip));
   for (const auto& e : input_elements) {
     key_bytes.Put(e.location);
     key_bytes.Put(e.format);
@@ -1591,16 +1552,14 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
       std::vector<RenderSpecConstant> table;
       for (const auto& [slot, entry] : fetch_table) {
         for (uint32_t word = 0; word < 4; ++word) {
-          if (entry[word]) table.emplace_back(kFetchSpecBase + slot * 4 + word, entry[word]);
+          if (entry[word]) table.emplace_back(RENUT_SPEC_FETCH_BASE + slot * 4 + word, entry[word]);
         }
       }
       spec_constants.insert(at, table.begin(), table.end());
     }
     RenderGraphicsPipelineDesc desc;
     desc.pipelineLayout = backend.layout_.get();
-    desc.vertexShader = depth_strip ? depth_module
-                        : fetch_spec ? vertex_compiled->fetch_spec_module.get()
-                                     : vertex_compiled->module.get();
+    desc.vertexShader = depth_strip ? depth_module : vertex_compiled->module.get();
     desc.geometryShader = rect_list ? rect_list_gs_.get() : nullptr;
     desc.pixelShader = ps ? ps->compiled->module.get() : nullptr;
     desc.primitiveTopology = topology;
@@ -1639,8 +1598,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
       recipe.vs = (patch_list ? vs->domain_entry : vs->entry)->hash;
       recipe.ps = ps ? ps->entry->hash : 0;
       recipe.domain = patch_list;
-      recipe.form = depth_strip ? (fetch_spec ? kRecipeDepthFetchSpec : kRecipeDepth)
-                                : (fetch_spec ? kRecipeFetchSpec : kRecipeModule);
+      recipe.form = depth_strip ? kRecipeDepth : kRecipeModule;
       recipe.gs = rect_list ? 1 : 0;
       recipe.desc = desc;
       recipe.elements = input_elements;
@@ -1708,11 +1666,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
           take_finished(pending);
         }
       } else if (!failed_pipelines_.count(key)) {
-        KeyBytes family_bytes = key_bytes;
-        for (uint32_t i = 0; i < bool_span_count; ++i) {
-          std::memset(family_bytes.data + bool_spans[i], 0, sizeof(RenderSpecConstant::value));
-        }
-        const uint64_t family = family_bytes.Hash();
+        const uint64_t family = key;
         const uint64_t program = backend.pipelines.ProgramKey(desc);
         // Most new pipelines differ from one already built only in blending,
         // depth, targets or vertex layout, which the driver does not compile

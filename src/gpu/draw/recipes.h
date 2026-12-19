@@ -14,7 +14,7 @@ namespace renut::gpu {
 // driver's cache, which "Apagar cache de shaders" deletes; this list survives it.
 
 // Bump when what a recipe holds changes: the file is then started again.
-constexpr uint32_t kRecipeVersion = 1;
+constexpr uint32_t kRecipeVersion = 2;
 constexpr uint32_t kRecipeMagic = 0x52504E52;  // "RNPR"
 
 struct RecipeHeader {
@@ -23,7 +23,7 @@ struct RecipeHeader {
 };
 
 // Which of a vertex shader's modules (CompiledShader) the pipeline was made with.
-enum : uint8_t { kRecipeModule, kRecipeFetchSpec, kRecipeDepth, kRecipeDepthFetchSpec };
+enum : uint8_t { kRecipeModule, kRecipeDepth };
 
 struct Recipe {
   uint64_t vs = 0;     // container hash of the vertex shader, or of its domain form

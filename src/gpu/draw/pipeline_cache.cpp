@@ -405,13 +405,11 @@ void Pipelines::StartRecipes() {
         CompiledShader vs, ps;
         const ShaderCacheEntry* vs_entry = store_->FindContainer(first.vs);
         const ShaderCacheEntry* ps_entry = first.ps ? store_->FindContainer(first.ps) : nullptr;
-        bool ok = vs_entry && ShaderStore::BuildModules(backend.device_, vs_entry, !first.domain, true, vs) &&
-                  (!first.ps || (ps_entry && ShaderStore::BuildModules(backend.device_, ps_entry, false, false, ps)));
-        const RenderShader* vs_module = !ok                                   ? nullptr
-                                        : first.form == kRecipeFetchSpec      ? vs.fetch_spec_module.get()
-                                        : first.form == kRecipeDepth          ? vs.depth_module.get()
-                                        : first.form == kRecipeDepthFetchSpec ? vs.depth_fetch_spec_module.get()
-                                                                              : vs.module.get();
+        bool ok = vs_entry && ShaderStore::BuildModules(backend.device_, vs_entry, !first.domain, vs) &&
+                  (!first.ps || (ps_entry && ShaderStore::BuildModules(backend.device_, ps_entry, false, ps)));
+        const RenderShader* vs_module = !ok                          ? nullptr
+                                        : first.form == kRecipeDepth ? vs.depth_module.get()
+                                                                     : vs.module.get();
         uint32_t failed = 0;
         for (auto& [key, recipe] : work) {
           std::unique_ptr<RenderPipeline> pipeline;
@@ -566,7 +564,7 @@ bool Pipelines::PredictPipelines() {
       ++unknown;
       continue;
     }
-    if (!vs->compiled) vs->compiled = store_->Build(backend.device_, vs->entry, true, true);
+    if (!vs->compiled) vs->compiled = store_->Build(backend.device_, vs->entry, true);
     if (ps && !ps->compiled) ps->compiled = store_->Build(backend.device_, ps->entry, false);
     if (!vs->compiled || (ps && !ps->compiled)) {
       ++unknown;
@@ -622,13 +620,10 @@ bool Pipelines::PredictPipelines() {
       if (location < RENUT_INPUT_REMAP_COUNT) input_remap[location] = element->remap;
     }
     if (zero_used) shaders.slots.emplace_back(kZeroBinding, 0);
-    const bool fetch_spec = backend.swap.fetch_spec_mode_ && vs->compiled->fetch_spec_module;
-    const bool depth = backend.swap.depth_strip_mode_ && !ps &&
-                       (fetch_spec ? vs->compiled->depth_fetch_spec_module : vs->compiled->depth_module);
-    shaders.form = depth ? (fetch_spec ? kRecipeDepthFetchSpec : kRecipeDepth)
-                         : (fetch_spec ? kRecipeFetchSpec : kRecipeModule);
+    const bool depth = backend.swap.depth_strip_mode_ && !ps && vs->compiled->depth_module;
+    shaders.form = depth ? kRecipeDepth : kRecipeModule;
     // Specialization constants in IssueDraw's order, with the alpha test and
-    // the user clip planes as the state draws them; the boolean registers at 0.
+    // the user clip planes as the state draws them.
     auto make = [&](const RenderGraphicsPipelineDesc& desc, uint32_t alpha, uint32_t clip_planes) {
       Recipe recipe = shaders;
       recipe.desc = desc;
@@ -639,11 +634,9 @@ bool Pipelines::PredictPipelines() {
       for (uint32_t l = 0; l < RENUT_SPEC_INPUT_REMAP_LOCATIONS; ++l) {
         if (input_remap[l]) recipe.constants.emplace_back(RENUT_SPEC_INPUT_REMAP_BASE + l, input_remap[l]);
       }
-      if (fetch_spec) {
-        for (const auto& [slot, entry] : vs->live_fetches) {
-          for (uint32_t word = 0; word < 4; ++word) {
-            if (entry[word]) recipe.constants.emplace_back(kFetchSpecBase + slot * 4 + word, entry[word]);
-          }
+      for (const auto& [slot, entry] : vs->live_fetches) {
+        for (uint32_t word = 0; word < 4; ++word) {
+          if (entry[word]) recipe.constants.emplace_back(RENUT_SPEC_FETCH_BASE + slot * 4 + word, entry[word]);
         }
       }
       if (backend.draw.rel_constants_mode_ && backend.draw.rel_constants_mode_ < 10 &&

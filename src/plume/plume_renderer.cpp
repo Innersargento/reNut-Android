@@ -9,7 +9,6 @@
 #include "spirv_clip_distance.h"
 #include "spirv_descriptor_sets.h"
 #include "spirv_int64.h"
-#include "spirv_position_varying.h"
 #include "spirv_vertex_inputs.h"
 
 #include <algorithm>
@@ -353,8 +352,7 @@ struct VulkanLayerState {
   // their buffer addresses of them are rewritten for pairs of 32-bit ones (spirv_int64.h).
   std::atomic<bool> lower_int64{false};
   std::atomic<uint64_t> lowered{0}, not_lowered{0};
-  // Qualcomm's own driver (VK_DRIVER_ID_QUALCOMM_PROPRIETARY). Its geometry shaders read the vertex position
-  // from a location, which the layer has the vertex modules of their pipelines write (PositionedVertexModule).
+  // Qualcomm's own driver (VK_DRIVER_ID_QUALCOMM_PROPRIETARY).
   std::atomic<bool> qualcomm{false};
   // ARM's own driver (VK_DRIVER_ID_ARM_PROPRIETARY, the Mali-G52).
   std::atomic<bool> arm{false};
@@ -1643,10 +1641,7 @@ struct VertexModules {
   // Every vertex module's code, the retyped forms' included (by their own handle).
   std::unordered_map<uint64_t, std::vector<uint32_t>> code;
   std::map<std::pair<uint64_t, std::string>, VkShaderModule> typed;
-  // The form of a module (original or retyped) that also writes its position at
-  // spirv::kPositionVaryingLocation, for the pipelines with a geometry shader.
-  std::unordered_map<uint64_t, VkShaderModule> positioned;
-  uint64_t made = 0, refused = 0, positioned_made = 0, positioned_refused = 0;
+  uint64_t made = 0, refused = 0;
 };
 VertexModules vertex_modules;
 
@@ -1705,35 +1700,6 @@ VkShaderModule TypedVertexModule(VkDevice device, VkShaderModule module, const u
   return typed;
 }
 
-// The form of `module` (a vertex module the layer saw made, or a retyped one) that also writes its position at
-// spirv::kPositionVaryingLocation, where the host's geometry shaders read it; made once, null when it cannot be.
-VkShaderModule PositionedVertexModule(VkDevice device, VkShaderModule module) {
-  VertexModules& m = vertex_modules;
-  std::lock_guard lock(m.mutex);
-  const auto found = m.positioned.find(ModuleKey(module));
-  if (found != m.positioned.end()) return found->second;
-  VkShaderModule positioned = VK_NULL_HANDLE;
-  const auto code = m.code.find(ModuleKey(module));
-  std::vector<uint32_t> words;
-  if (code != m.code.end() && spirv::AddPositionVarying(code->second, words)) {
-    VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    info.codeSize = words.size() * sizeof(uint32_t);
-    info.pCode = words.data();
-    if (layer.create_shader_module(device, &info, nullptr, &positioned) != VK_SUCCESS) positioned = VK_NULL_HANDLE;
-  }
-  if (positioned != VK_NULL_HANDLE) {
-    if (++m.positioned_made == 1) {
-      REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume vertex modules of geometry-shader pipelines hand their position on at location {}",
-                  spirv::kPositionVaryingLocation);
-    }
-  } else if (++m.positioned_refused <= 8) {
-    REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume vertex module without its position at location {}: its geometry shader reads none",
-                spirv::kPositionVaryingLocation);
-  }
-  m.positioned.emplace(ModuleKey(module), positioned);
-  return positioned;
-}
-
 VKAPI_ATTR VkResult VKAPI_CALL LayerCreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo* info,
                                                        const VkAllocationCallbacks* allocator,
                                                        VkShaderModule* module) {
@@ -1772,11 +1738,8 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateShaderModule(VkDevice device, const Vk
     }
   }
   const VkResult result = layer.create_shader_module(device, &edited, allocator, module);
-  // The vertex modules' code is kept where forms of them are made: the retyped ones (a device without scaled
-  // formats) and the positioned ones (Qualcomm's own driver: its geometry shaders read the position from a
-  // location).
-  if (result == VK_SUCCESS && edited.pCode &&
-      (!layer.scaled_vertex.load(std::memory_order_relaxed) || layer.qualcomm.load(std::memory_order_relaxed)) &&
+  // The vertex modules' code is kept where retyped forms of them are made (a device without scaled formats).
+  if (result == VK_SUCCESS && edited.pCode && !layer.scaled_vertex.load(std::memory_order_relaxed) &&
       spirv::IsVertexModule(edited.pCode, edited.codeSize / sizeof(uint32_t))) {
     std::lock_guard lock(vertex_modules.mutex);
     vertex_modules.code[ModuleKey(*module)].assign(edited.pCode, edited.pCode + edited.codeSize / sizeof(uint32_t));
@@ -1789,20 +1752,11 @@ VKAPI_ATTR void VKAPI_CALL LayerDestroyShaderModule(VkDevice device, VkShaderMod
   {
     VertexModules& m = vertex_modules;
     std::lock_guard lock(m.mutex);
-    // A form's positioned form goes with it.
-    auto drop_positioned = [&](uint64_t key) {
-      const auto p = m.positioned.find(key);
-      if (p == m.positioned.end()) return;
-      if (p->second != VK_NULL_HANDLE) layer.destroy_shader_module(device, p->second, nullptr);
-      m.positioned.erase(p);
-    };
     if (m.code.erase(ModuleKey(module))) {
-      drop_positioned(ModuleKey(module));
       for (auto it = m.typed.lower_bound({ModuleKey(module), std::string()});
            it != m.typed.end() && it->first.first == ModuleKey(module);) {
         if (it->second != VK_NULL_HANDLE) {
           m.code.erase(ModuleKey(it->second));
-          drop_positioned(ModuleKey(it->second));
           layer.destroy_shader_module(device, it->second, nullptr);
         }
         it = m.typed.erase(it);
@@ -2033,25 +1987,6 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateGraphicsPipelines(VkDevice device, VkP
             e.stages[vertex_stage].module = typed;
             info.pStages = e.stages.data();
           }
-        }
-      }
-    }
-    // Qualcomm's own driver, a pipeline with a geometry shader (the host's rect_list_position.geom /
-    // point_list_position.geom): its vertex module in the form that also writes the position at the location
-    // those read it from (spirv_position_varying.h).
-    if (layer.qualcomm.load(std::memory_order_relaxed) && info.pStages) {
-      uint32_t vertex_stage = UINT32_MAX;
-      bool geometry = false;
-      for (uint32_t s = 0; s < info.stageCount; ++s) {
-        if (info.pStages[s].stage == VK_SHADER_STAGE_VERTEX_BIT) vertex_stage = s;
-        geometry |= info.pStages[s].stage == VK_SHADER_STAGE_GEOMETRY_BIT;
-      }
-      if (geometry && vertex_stage != UINT32_MAX) {
-        if (const VkShaderModule positioned = PositionedVertexModule(device, info.pStages[vertex_stage].module);
-            positioned != VK_NULL_HANDLE) {
-          if (info.pStages != e.stages.data()) e.stages.assign(info.pStages, info.pStages + info.stageCount);
-          e.stages[vertex_stage].module = positioned;
-          info.pStages = e.stages.data();
         }
       }
     }
