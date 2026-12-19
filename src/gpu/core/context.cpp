@@ -269,13 +269,6 @@ bool GpuBackend::SetupContext() {
     set_cube_->setTexture(i, white_cube_.get(), RenderTextureLayout::SHADER_READ,
                           white_cube_view_.get());
   }
-  draw.lookup_budget_us_ = uint64_t(renut::GetSettings().plume_pipeline_lookup_ms.Get()) * 1000;
-  draw.lookup_here_ = draw.lookup_budget_us_ && PlumePipelineLookupSupported();
-  REXLOG_CAT_INFO(rex::log::renut,
-              "Renut: Plume pipelines: async compile, {}, a draw with neither its pipeline nor a stand-in builds it "
-              "at once, boolean registers read from the shared block",
-              draw.lookup_here_ ? std::format("cache lookups at the draw up to {} ms a frame", draw.lookup_budget_us_ / 1000)
-                           : std::string("no cache lookups at the draw"));
   targets.BeginFrame();
   REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume GPU backend ready ({} frames in flight, upload {} MB at {:X})",
               kPlumeFramesInFlight, upload_bytes >> 20, upload_address_);
@@ -327,7 +320,6 @@ void GpuBackend::ShutdownContext() {
   native_d3d::SetWake({});
   device_watch_stop_ = true;
   if (device_watch_.thread.joinable()) device_watch_.thread.join();
-  pipelines.StopPipelineWorker();
   pipelines.StopRecipes();
   if (recorder.list_open_) {
     recorder.L()->end();
@@ -336,7 +328,6 @@ void GpuBackend::ShutdownContext() {
   // Frames may still be running; nothing below may be freed under them.
   if (auto* renderer = PlumeRenderer::Get()) renderer->WaitForAllSlots();
   pipelines.pipelines_.clear();
-  draw.standins_.clear();
   draw.pipeline_memo_.Clear();
   targets.framebuffers_.clear();
   ++targets.object_epoch_;

@@ -351,24 +351,6 @@ inline bool Recorder::RecActive() const {
     return backend.swap.rec_enabled_ && !backend.draw.sync_draws_ && sync_every_ <= 1 && !backend.draw.trace_;
   }
 
-inline std::shared_ptr<PipelineJob> Pipelines::TakeUrgentJob() {
-    const uint64_t now = backend.swap.pipeline_frame_.load(std::memory_order_relaxed);
-    auto best = pipeline_urgent_queue_.begin();
-    uint64_t best_score = 0;
-    for (auto it = pipeline_urgent_queue_.begin(); it != pipeline_urgent_queue_.end(); ++it) {
-      const PipelineJob& job = **it;
-      const uint64_t recent = now - std::min(now, job.wanted_frame.load(std::memory_order_relaxed)) <= 3;
-      const uint64_t score = (recent << 32) | job.demand.load(std::memory_order_relaxed);
-      if (score > best_score) {
-        best_score = score;
-        best = it;
-      }
-    }
-    std::shared_ptr<PipelineJob> job = std::move(*best);
-    pipeline_urgent_queue_.erase(best);
-    return job;
-  }
-
 inline uint32_t Targets::AllocateTextureDescriptor() {
     uint32_t index = 0;
     if (!free_descriptors_.empty()) {

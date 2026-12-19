@@ -99,10 +99,6 @@ struct Swap {
   std::mutex skinned_mutex_;
   // Deferred draws: 0 off, 1 depth-only, 2 opaque colour too.
   static constexpr uint32_t defer_mode_ = 2;
-  // files/plume-depthstrip (or the cvar): 1 draws the draws that have no
-  // fragment shader with the vertex shader's output-less form. Part of the
-  // pipeline key.
-  static constexpr uint32_t depth_strip_mode_ = 1;
   // files/plume-patchlevel: percent of the guest's tessellation level the water
   // grid uses (100 = as the game sets it).
   uint32_t patch_level_percent_ = 100;
@@ -113,8 +109,6 @@ struct Swap {
   // almost never culled.
   bool hiz_skip_ = true;
   bool rec_enabled_ = true;
-  // The frame the command thread is on, for the workers' choice of job.
-  std::atomic<uint64_t> pipeline_frame_{0};
 };
 
 }  // namespace renut::gpu

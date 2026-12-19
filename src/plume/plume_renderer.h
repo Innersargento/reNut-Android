@@ -35,10 +35,6 @@ void SetPlumePipelineCachePath(const std::string& path);
 // Writes out what is new, if anything. Worth calling often, since the process is
 // usually killed rather than shut down; `now` skips the minimum interval.
 void SavePlumePipelineCache(bool now = false);
-// Whether the driver can be asked for a pipeline it already has without
-// compiling one (VK_EXT_pipeline_creation_cache_control). Known once the
-// renderer has started.
-bool PlumePipelineLookupSupported();
 // Whether the device takes the *_USCALED / *_SSCALED vertex formats (false on Qualcomm's own Adreno driver,
 // where the layer retypes the vertex modules instead). Known once the renderer has started.
 bool PlumeScaledVertexFormats();
@@ -63,15 +59,6 @@ bool PlumePerDrawTextures();
 // Images and views of the BC formats are made in the ETC2/EAC format of the same block size, for a Mali that
 // samples ETC2 but not BC (the GPU backend transcodes the blocks: etc2_transcode.h). Set before any is made.
 void PlumeSetBcAsEtc2(bool on);
-// While one is alive on a thread, pipeline creation there only looks in the
-// cache: a pipeline that would have to be compiled comes back null at once.
-class PlumePipelineLookupOnly {
- public:
-  PlumePipelineLookupOnly();
-  ~PlumePipelineLookupOnly();
-  PlumePipelineLookupOnly(const PlumePipelineLookupOnly&) = delete;
-  PlumePipelineLookupOnly& operator=(const PlumePipelineLookupOnly&) = delete;
-};
 // Pipelines since launch that the cache already had, and that were compiled.
 void PlumePipelineCacheCounts(uint64_t* found, uint64_t* compiled);
 // Whether a queue submission or a fence wait has answered VK_ERROR_DEVICE_LOST: the

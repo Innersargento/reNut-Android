@@ -17,7 +17,7 @@
 // Sources:
 //   options.cpp       the renut_plume_* cvars
 //   support.cpp       free helpers (formats, blend, shader inputs, recipes, the ucode map)
-//   pipeline_cache.cpp  pipeline workers, recipes, pipeline prediction
+//   pipeline_cache.cpp  recipes, pipeline prediction
 //   context.cpp       Vulkan context set-up and tear-down, the worker loop
 //   streams.cpp       upload ring, kept vertex streams, memory exports, constants
 //   targets.cpp       frame start, render targets, framebuffers, resolved images

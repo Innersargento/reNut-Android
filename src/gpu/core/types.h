@@ -360,40 +360,6 @@ namespace renut::gpu {
     }
   };
 
-  struct PipelineJob {
-    RenderGraphicsPipelineDesc desc;
-    std::vector<RenderInputElement> elements;
-    std::vector<RenderInputSlot> slots;
-    std::vector<RenderSpecConstant> constants;
-    std::unique_ptr<RenderPipeline> result;
-    std::atomic<bool> done{false};
-    // Held by whoever is building it: a worker for as long as it works on it, or the command thread when a draw
-    // cannot go without it (Pipelines::BuildNow). A worker that finds it held leaves it.
-    std::atomic<bool> taken{false};
-    uint64_t duration_us = 0;
-    // Pipelines that differ only in the boolean registers share one.
-    uint64_t family = 0;
-    // The shaders and their specialization: what the driver compiles and
-    // caches. Pipelines that differ in anything else (blending, depth, targets,
-    // vertex layout) share the compiled program (ProgramKey).
-    uint64_t program = 0;
-    // The driver's cache was already asked for it and did not have it.
-    bool looked_up = false;
-    // Nothing stands in for its draw, which is missing from the screen until
-    // the pipeline is ready.
-    bool urgent = false;
-    // How it ended: found in the cache rather than compiled; and whether it
-    // waited for a sibling's compile of its program first.
-    bool found = false, waited = false;
-    // How much its draw is missed while it waits: the draws that went without
-    // it, weighed by kind and size, and the last frame one did. The urgent queue is served by these rather than in order.
-    std::atomic<uint32_t> demand{0};
-    std::atomic<uint64_t> wanted_frame{0};
-    // For the log when the driver refuses to build it.
-    uint64_t vs_hash = 0;
-    uint64_t ps_hash = 0;
-  };
-
   // Debug (files/plume-dedupe-desc): a 2D descriptor already holding this texture and view is not
   // written again. The set is bound whole and read by the GPU when the draws run, so a write into
   // it while an earlier frame is still running races with that frame's reads, whatever it writes.

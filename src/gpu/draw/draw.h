@@ -136,16 +136,6 @@ struct Draw {
   uint64_t bias_log_draws_ = 0, bias_log_applied_ = 0, bias_log_next_ = 0;
   uint32_t hiz_timer_phase_ = 0;
   LookupMemo<std::unique_ptr<RenderPipeline>, 13> pipeline_memo_;
-  // Lookups at the draw (renut_plume_pipeline_lookup_ms): whether they are
-  // made, the budget per frame and what this frame has spent of it, and the
-  // lookups that took a compile's time (a driver ignoring the request).
-  bool lookup_here_ = false;
-  uint64_t lookup_budget_us_ = 0, lookup_spent_us_ = 0;
-  uint32_t slow_lookups_ = 0;
-  // The newest ready pipeline of each family, drawn in place of a sibling
-  // that is still compiling. Points into pipelines_, which never erases.
-  std::unordered_map<uint64_t, RenderPipeline*> standins_;
-  std::unordered_map<uint64_t, std::shared_ptr<PipelineJob>> pending_pipelines_;
   std::unordered_set<uint64_t> failed_pipelines_;
   // The texture a fetch at `address` sees: whichever resolve wrote there
   // last, as the memory would hold. The same address is a depth resolve in one

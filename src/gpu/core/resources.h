@@ -237,9 +237,8 @@ struct Stats {
   // Streams served from a kept buffer, bytes copied into new kept buffers, and
   // kept streams the guest wrote over.
   uint64_t kept_hits = 0, kept_bytes_made = 0, kept_drops = 0, kept_unwatchable = 0;
-  // Draws whose pipeline was not ready: drawn with a ready sibling's (a stand-in), or drawn after the command
-  // thread built it or waited for the worker already building it (Pipelines::BuildNow). None is left out.
-  uint64_t pipeline_standins = 0, pipeline_waits = 0;
+  // Draws whose pipeline was not ready, drawn after the command thread built it. None is left out.
+  uint64_t pipeline_waits = 0;
   uint64_t band_skipped = 0, band_moved = 0, band_widened = 0;
   // Resolves by what became of them: copies of colour and of depth (and the pixels they moved), depth maps
   // taken in place, resolves into a texture nothing had sampled since the last one wrote it, and the
@@ -263,12 +262,6 @@ struct Stats {
   // ones whose surface was used again and got the contents copied back, and
   // the ones a full clear made unnecessary.
   uint64_t depth_aliased = 0, depth_restored = 0, depth_dropped = 0, depth_abandoned = 0;
-  // New pipelines by how they were made: found in the driver's cache at the
-  // draw, found by a worker, or compiled (and of those, how many waited for a
-  // sibling's compile of the same program); the lookups at the draw that
-  // missed; and the time spent on lookups at the draw and on compiles.
-  uint64_t pipelines_found_here = 0, pipelines_found_ahead = 0, pipelines_compiled = 0, pipelines_waited = 0,
-           lookups_missed = 0, lookup_us = 0, compile_us = 0;
   // New pipelines the precompilation had built before their draw came.
   uint64_t pipelines_prebuilt = 0;
   // Hi-Z (hiz_model.h): colour/depth-only draws looked at, the ones with a

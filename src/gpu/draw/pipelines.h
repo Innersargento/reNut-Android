@@ -12,40 +12,6 @@ struct Pipelines {
 
   std::unique_ptr<ShaderStore> store_;
   std::unordered_map<uint64_t, std::unique_ptr<RenderPipeline>> pipelines_;
-  std::mutex pipeline_mutex_;
-  std::condition_variable pipeline_ready_;
-  // Jobs that only need a look in the driver's cache go first: each takes
-  // about a millisecond, and behind a compile it would wait fifty. Then the
-  // compiles whose draw has nothing to stand in for it, then the rest.
-  std::deque<std::shared_ptr<PipelineJob>> pipeline_lookup_queue_;
-  std::deque<std::shared_ptr<PipelineJob>> pipeline_urgent_queue_;
-  std::deque<std::shared_ptr<PipelineJob>> pipeline_queue_;
-  // The programs workers are compiling, each with the jobs of the same program
-  // that wait to find it in the cache instead of compiling it again: several
-  // pipelines of one program are usually asked for in the same frame.
-  // Under pipeline_mutex_.
-  std::unordered_map<uint64_t, std::vector<std::shared_ptr<PipelineJob>>> compiling_programs_;
-  // The urgent job a worker takes next: one whose draw was missed in the last
-  // few frames before one that has left the screen, then the one missed most.
-  // A scene's first frames queue hundreds at once, and in order the walls and
-  // floors waited behind every effect queued before them. Under pipeline_mutex_.
-  std::shared_ptr<PipelineJob> TakeUrgentJob();
-  // Programs with a job queued or running, for this thread: the cache cannot
-  // have those yet, so a lookup at the draw would be wasted.
-  std::unordered_map<uint64_t, uint32_t> pending_programs_;
-  bool lookup_on_workers_ = false;
-  static uint64_t ProgramKey(const RenderGraphicsPipelineDesc& desc);
-  // Takes a finished job's numbers into the stats and out of pending_programs_.
-  void CountJob(const PipelineJob& job);
-  // A draw that has neither its pipeline nor a stand-in is never dropped (a missing object flickers): the command
-  // thread builds the job itself, or waits for the worker already building it. Returns with job.done set.
-  void BuildNow(PipelineJob& job);
-  std::vector<std::thread> pipeline_workers_;
-  bool stop_pipeline_worker_ = false;
-  void StartPipelineWorker();
-  void StopPipelineWorker();
-  // Moves every finished job into pipelines_, whether or not its draw came back.
-  void ReapPipelines();
   // Pipeline recipes (see Recipe): whether they are kept, the keys already in
   // the file and the file being appended to; the pipelines the precompilation
   // built, each taken by the first draw that asks for it; and its threads.

@@ -55,16 +55,13 @@ void Swap::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbuffer_width,
   if (skin_log_ && backend.swaps_ == 930) backend.resolve.LogSkinned();
   // The draws whose pipeline was not ready over the last 300 frames, when there were any.
   if (backend.swaps_ % 300 == 0) {
-    static uint64_t last_standins = 0, last_waits = 0;
-    const uint64_t standins = backend.stats_.pipeline_standins - last_standins;
+    static uint64_t last_waits = 0;
     const uint64_t waits = backend.stats_.pipeline_waits - last_waits;
-    if (standins || waits) {
+    if (waits) {
       REXLOG_CAT_INFO(rex::log::renut,
-                      "Renut: Plume draws whose pipeline was not ready in the last 300 frames: {} built or waited for "
-                      "it at the draw, {} drawn with a stand-in",
-                      waits, standins);
+                      "Renut: Plume draws whose pipeline was not ready in the last 300 frames: {} built it at the draw",
+                      waits);
     }
-    last_standins = backend.stats_.pipeline_standins;
     last_waits = backend.stats_.pipeline_waits;
   }
   if (backend.draw.validate_windows_ && backend.swaps_ % 60 == 0) {
@@ -251,9 +248,6 @@ void Swap::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbuffer_width,
   }
   ++backend.swaps_;
   if (g_predict.queued.load(std::memory_order_relaxed)) backend.pipelines.PredictPipelines();
-  if (!backend.draw.pending_pipelines_.empty()) backend.pipelines.ReapPipelines();
-  backend.draw.lookup_spent_us_ = 0;
-  pipeline_frame_.store(backend.swaps_, std::memory_order_relaxed);
   // The settings that can change while the game runs are cvars, read here each
   // frame (no file is touched): a change takes effect at the next swap.
   {

@@ -1520,7 +1520,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   // but its position, so it can have the form that does not write them
   // (RENUT_DEPTH_ONLY).
   RenderShader* depth_module = nullptr;
-  if (backend.swap.depth_strip_mode_ && !ps && plain_draw && vertex_compiled) {
+  if (!ps && plain_draw && vertex_compiled) {
     depth_module = vertex_compiled->depth_module.get();
   }
   const bool depth_strip = depth_module != nullptr;
@@ -1543,7 +1543,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     pipeline_memo_.Put(key, pipeline_node);
   }
   auto& pipeline = *pipeline_node;
-  RenderPipeline* standin = nullptr;
   if (!pipeline) {
     if (fetch_table_hash) {
       // The table the key stood for, ahead of the relative-constants entry where
@@ -1592,8 +1591,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     desc.specConstantsCount = uint32_t(spec_constants.size());
     // The pipeline built ahead from the recipe file (StartRecipes), if this
     // start had it; a pipeline not in the file yet is written to it.
-    if (backend.pipelines.recipes_ && !pending_pipelines_.count(key) &&
-        !failed_pipelines_.count(key)) {
+    if (backend.pipelines.recipes_ && !failed_pipelines_.count(key)) {
       Recipe recipe;
       recipe.vs = (patch_list ? vs->domain_entry : vs->entry)->hash;
       recipe.ps = ps ? ps->entry->hash : 0;
@@ -1617,143 +1615,27 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
         ++backend.stats_.pipelines_prebuilt;
       }
     }
-    // Exporting shaders feed later draws and sometimes the guest CPU. Never
-    // skip those draws merely because their first pipeline is still compiling.
-    if (!pipeline && !(vs->entry->specConstantsMask & RENUT_SHADER_FLAG_MEMEXPORT)) {
-      // A draw whose pipeline is still compiling is drawn with a ready sibling
-      // (same shaders, targets, blending and vertex layout; other boolean
-      // registers) when there is one. Dropping it instead left holes in the
-      // scene for as long as the compile took, and the screen flickered.
-      auto use_standin = [&](uint64_t family) {
-        auto found = standins_.find(family);
-        if (found == standins_.end()) return false;
-        standin = found->second;
-        ++backend.stats_.pipeline_standins;
-        return true;
-      };
-      // A draw that goes without its pipeline says so to the job, which
-      // decides what the workers take first (TakeUrgentJob): more for a
-      // colour draw than a shadow caster, and more for a large mesh than a
-      // particle, so walls and floors come before the effects around them.
-      auto missed = [&](PipelineJob& job) {
-        const uint32_t weight = (ps ? 4u : 1u) * (1u + std::min<uint32_t>(index_count, 65535u) / 512u);
-        job.demand.fetch_add(weight, std::memory_order_relaxed);
-        job.wanted_frame.store(backend.swaps_, std::memory_order_relaxed);
-      };
-      // A finished job's pipeline becomes the draw's (and its family's stand-in).
-      auto take_finished = [&](decltype(pending_pipelines_)::iterator finished) {
-        backend.pipelines.CountJob(*finished->second);
-        pipeline = std::move(finished->second->result);
-        if (pipeline) standins_[finished->second->family] = pipeline.get();
-        pending_pipelines_.erase(finished);
-        if (!pipeline) {
-          failed_pipelines_.insert(key);
-          REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume pipeline creation failed (vs {:016X}, ps {:016X})",
-                      vs->ucode_data_hash(), ps ? ps->ucode_data_hash() : 0);
-        }
-      };
-      auto pending = pending_pipelines_.find(key);
-      if (pending != pending_pipelines_.end()) {
-        if (!pending->second->done.load(std::memory_order_acquire)) {
-          missed(*pending->second);
-          if (!use_standin(pending->second->family)) {
-            // Never dropped: a draw missing for the frames a compile takes is a flicker (slow drivers: ARM's,
-            // Samsung's). The frame waits for the pipeline instead.
-            backend.pipelines.BuildNow(*pending->second);
-            take_finished(pending);
-          }
-        } else {
-          take_finished(pending);
-        }
-      } else if (!failed_pipelines_.count(key)) {
-        const uint64_t family = key;
-        const uint64_t program = backend.pipelines.ProgramKey(desc);
-        // Most new pipelines differ from one already built only in blending,
-        // depth, targets or vertex layout, which the driver does not compile
-        // for: their program is in its cache - from this run or an earlier one
-        // - and a lookup only links them. Asked here, within a budget per
-        // frame, the draw is drawn now instead of a frame or more later. Not
-        // for a program a worker has yet to finish: the cache cannot have it.
-        bool looked_up = false;
-        if (lookup_here_ && lookup_spent_us_ < lookup_budget_us_ && !backend.pipelines.pending_programs_.count(program)) {
-          const auto lookup_start = std::chrono::steady_clock::now();
-          {
-            PlumePipelineLookupOnly only;
-            pipeline = CreateGraphicsPipeline(backend.device_, desc);
-          }
-          const uint64_t us = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
-              std::chrono::steady_clock::now() - lookup_start).count());
-          lookup_spent_us_ += us;
-          backend.stats_.lookup_us += us;
-          looked_up = true;
-          if (pipeline) {
-            ++backend.stats_.pipelines;
-            ++backend.stats_.pipelines_found_here;
-            backend.stats_.pipeline_us += us;
-            standins_[family] = pipeline.get();
-            // A lookup that takes a compile's time is a driver that compiled
-            // anyway; on this thread that is the stall the workers exist for.
-            if (us > 40000 && backend.swaps_ > 300 && ++slow_lookups_ >= 5) {
-              lookup_here_ = false;
-              REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume pipeline lookups at the draw compiled instead; left to the workers");
-            }
-          } else {
-            ++backend.stats_.lookups_missed;
-          }
-        }
-        if (!pipeline) {
-          // Past the limit the draw waits for a free slot rather than compiling
-          // here: a stall on the command list thread is what this option avoids.
-          if (pending_pipelines_.size() >= 4096) return backend.shaders.Drop("pipeline queue full", vs, ps);
-          auto job = std::make_shared<PipelineJob>();
-          job->desc = desc;
-          job->elements = input_elements;
-          job->slots = input_slots;
-          job->constants = spec_constants;
-          job->family = family;
-          job->program = program;
-          job->looked_up = looked_up;
-          job->vs_hash = vs->ucode_data_hash();
-          job->ps_hash = ps ? ps->ucode_data_hash() : 0;
-          const bool covered = use_standin(family);
-          job->urgent = !covered;
-          missed(*job);
-          backend.pipelines.StartPipelineWorker();
-          ++backend.pipelines.pending_programs_[program];
-          const auto queued = pending_pipelines_.emplace(key, job).first;
-          if (covered) {
-            // A stand-in draws meanwhile: the workers build it.
-            {
-              std::lock_guard lock(backend.pipelines.pipeline_mutex_);
-              (!looked_up && backend.pipelines.lookup_on_workers_ ? backend.pipelines.pipeline_lookup_queue_
-                                                                  : backend.pipelines.pipeline_queue_)
-                  .push_back(std::move(job));
-            }
-            backend.pipelines.pipeline_ready_.notify_all();
-          } else {
-            // Nothing can draw in its place, and a draw left out is a flicker: built here, now.
-            backend.pipelines.BuildNow(*queued->second);
-            take_finished(queued);
-          }
-        }
+    // A pipeline not built yet is made here, at the draw: a draw left out for the frames a compile takes is a
+    // flicker. The layer asks the driver's cache first and compiles only on a miss (CreatePipelines): most new
+    // pipelines differ from one already built only in blending, depth, targets or vertex layout, and only link.
+    if (!pipeline && !failed_pipelines_.count(key)) {
+      const auto start = std::chrono::steady_clock::now();
+      try { pipeline = CreateGraphicsPipeline(backend.device_, desc); }
+      catch (const std::exception& e) { REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume pipeline failed at the draw: {}", e.what()); }
+      backend.stats_.pipeline_us += uint64_t(
+          std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
+      ++backend.stats_.pipelines;
+      ++backend.stats_.pipeline_waits;
+      // Said once a pipeline, and not tried again: one the driver refuses was made, and logged, again at every
+      // draw (100 MB of log in a minute on a driver that refused a few dozen).
+      if (!pipeline) {
+        failed_pipelines_.insert(key);
+        REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume pipeline creation failed (vs {:016X}, ps {:016X})",
+                        vs->ucode_data_hash(), ps ? ps->ucode_data_hash() : 0);
       }
     }
-    if (!pipeline && !standin && !failed_pipelines_.count(key) && !pending_pipelines_.count(key)) {
-      const auto pipeline_start = std::chrono::steady_clock::now();
-      pipeline = CreateGraphicsPipeline(backend.device_, desc);
-      backend.stats_.pipeline_us += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
-                                         std::chrono::steady_clock::now() - pipeline_start)
-                                         .count());
-      ++backend.stats_.pipelines;
-    }
-    // Said once a pipeline, and not tried again: one the driver refuses was made, and logged, again at every
-    // draw (100 MB of log in a minute on a driver that refused a few dozen).
-    if (!pipeline && !standin && failed_pipelines_.insert(key).second) {
-      REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume pipeline creation failed (vs {:016X}, ps {:016X})",
-                  vs->ucode_data_hash(), ps ? ps->ucode_data_hash() : 0);
-    }
   }
-  if (!pipeline && !standin) {
+  if (!pipeline) {
     ++backend.stats_.bad_shader;
     return true;
   }
@@ -1867,7 +1749,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   pk.framebuffer = framebuffer;
   pk.pass_colors = backend.targets.color_count_of_pass_;
   pk.pass_depth = backend.targets.depth_of_pass_;
-  pk.pipeline = standin ? standin : pipeline.get();
+  pk.pipeline = pipeline.get();
   pk.discards_depth = alpha_test && depth && depth_control.z_write_enable;
   pk.vs_hash = vs->entry->hash ^ (uint64_t(rel_constants_mode_ >= 10 ? rel_variant : 0) << 60);
   pk.ps_hash = ps ? ps->entry->hash : 0;
