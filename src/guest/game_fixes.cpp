@@ -540,8 +540,8 @@ bool TakeSceneCamera(uint32_t (&out)[32]) {
 // leaves bound whatever the scene used: the MSAA pair, so that everything after the scene drew into the surface the
 // composite is not in. The same restore is done here.
 extern "C" void __imp__sub_8227A9F0(PPCContext& __restrict, uint8_t*);
-extern "C" void sub_8227AB68(PPCContext& __restrict, uint8_t*);  // D3DDevice_SetRenderTarget
-extern "C" void sub_8227AF40(PPCContext& __restrict, uint8_t*);  // D3DDevice_SetDepthStencilSurface
+extern "C" void D3DDevice_SetRenderTarget(PPCContext& __restrict, uint8_t*);
+extern "C" void D3DDevice_SetDepthStencilSurface(PPCContext& __restrict, uint8_t*);
 constexpr uint32_t kPostColor = 0x82F9EB40, kPostDepth = 0x82F9EB48, kDevicePointer = 0x82FAC7C0;
 REX_HOOK_RAW(sub_8227A9F0) {
   const uint32_t sp = ctx.r1.u32;
@@ -561,12 +561,12 @@ REX_HOOK_RAW(sub_8227A9F0) {
   call.r3.u32 = device;
   call.r4.u32 = 0;
   call.r5.u32 = color;
-  sub_8227AB68(call, base);
+  D3DDevice_SetRenderTarget(call, base);
   call = ctx;
   call.r1.u32 = sp;
   call.r3.u32 = device;
   call.r4.u32 = depth;
-  sub_8227AF40(call, base);
+  D3DDevice_SetDepthStencilSurface(call, base);
   static std::atomic<uint32_t> logged{0};
   if (logged.fetch_add(1) < 3) REXLOG_CAT_INFO(rex::log::renut, "Renut: scene ended; the device back on the single-sample pair {:08X} / {:08X}", color, depth);
 }
@@ -589,12 +589,12 @@ REX_HOOK_RAW(sub_823DBEB8) {
   call.r3.u32 = device;
   call.r4.u32 = 0;
   call.r5.u32 = color;
-  sub_8227AB68(call, base);
+  D3DDevice_SetRenderTarget(call, base);
   call = ctx;
   call.r1.u32 = sp;
   call.r3.u32 = device;
   call.r4.u32 = depth;
-  sub_8227AF40(call, base);
+  D3DDevice_SetDepthStencilSurface(call, base);
   static std::atomic<bool> logged{false};
   if (!logged.exchange(true)) REXLOG_CAT_INFO(rex::log::renut, "Renut: scene jobs bound to the MSAA surfaces {:08X} / {:08X}", color, depth);
 }
@@ -633,7 +633,7 @@ REX_HOOK_RAW(sub_823B18C8) {
 }
 
 // D3D GPU hang handler @ 0x8265AB70, called by the fence watchdog
-// (nut_D3D_CBlocker_Check, sub_8264DCD0) after 5000 ticks of KTHREAD
+// (nut_D3D_CBlocker_Check, D3D_CBlocker_Check) after 5000 ticks of KTHREAD
 // kernel_time without GPU progress. On the console the GPU never falls that far
 // behind, but here the GPU backend can stall for seconds while shaders
 // are translated and the driver compiles pipelines (entering the 3D menu

@@ -22,7 +22,7 @@ inline void Bump(std::atomic<uint64_t>& counter) {
 }
 
 enum Function : uint32_t {
-#define X(symbol, name) k##name,
+#define X(name) k##name,
 #include "d3d/hooks/functions.h"
 #undef X
   kFunctionCount,

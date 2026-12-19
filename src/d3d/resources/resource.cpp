@@ -391,7 +391,7 @@ u32 MipTailOffset(u32 level, u32 width, u32 height, u32 depth, u32 row_pitch, u3
   return ((block_width * bpp * coords[0]) >> 3) + coords[1] * row_pitch + z * slice_pitch;
 }
 
-// What sub_82207680 reports for one level and array slice of a texture.
+// What D3D_GetSubresourceLayout reports for one level and array slice of a texture.
 struct Subresource {
   u32 address = 0;      // CPU address of the slice of the level
   u32 row_pitch = 0;    // bytes per row of blocks... of texels for the base
@@ -401,7 +401,7 @@ struct Subresource {
   u32 width = 0, height = 0, depth = 0;
 };
 
-// D3D's subresource layout (sub_82207680), on a texture header.
+// D3D's subresource layout (D3D_GetSubresourceLayout), on a texture header.
 Subresource SubresourceLayout(u32 texture, u32 slice, u32 level) {
   Subresource out;
   const auto *t = Ptr<const be_u32>(texture);

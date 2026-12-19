@@ -19,19 +19,19 @@
 
 extern "C" {
 // Hooked entry points: the native front end and the other ports run them.
-REX_FUNC(sub_82657508);                  // D3DDevice_SetRingBufferParameters
-REX_FUNC(sub_82663208);                  // D3D::ResetDeviceRegisters
-REX_FUNC(sub_826597C8);                  // D3D::InitializeApiState
-REX_FUNC(sub_82210AB0);                  // CDevice::KickOff
-REX_FUNC(sub_82289F08);                  // CDevice::CaptureRing
-REX_FUNC(sub_82287D38);                  // D3D::ResetAllState
-REX_FUNC(Direct3DDevice_CreateTexture);  // D3DDevice_CreateTexture
-REX_FUNC(sub_82655FE8);                  // D3DDevice_CreateSurface
-REX_FUNC(sub_8227AB68);                  // D3DDevice_SetRenderTarget
-REX_FUNC(sub_8227AF40);                  // D3DDevice_SetDepthStencilSurface
-REX_FUNC(sub_8265F688);                  // D3DDevice_SetScalerParameters
-REX_FUNC(sub_8264D948);                  // D3DDevice_SetGammaRamp
-REX_FUNC(sub_8264DA18);                  // D3DDevice_SetPWLGamma
+REX_FUNC(D3DDevice_SetRingBufferParameters);
+REX_FUNC(D3D_ResetDeviceRegisters);
+REX_FUNC(D3D_InitializeApiState);
+REX_FUNC(D3D_CDevice_KickOff);
+REX_FUNC(D3D_CaptureRing);                  // CDevice::CaptureRing
+REX_FUNC(D3D_ResetAllState);
+REX_FUNC(D3DDevice_CreateTexture);
+REX_FUNC(D3DDevice_CreateSurface);
+REX_FUNC(D3DDevice_SetRenderTarget);
+REX_FUNC(D3DDevice_SetDepthStencilSurface);
+REX_FUNC(D3DDevice_SetScalerParameters);
+REX_FUNC(D3DDevice_SetGammaRamp);
+REX_FUNC(D3DDevice_SetPWLGamma);
 // The game's own, called as the original calls them.
 void sub_8264DDA8(PPCContext& __restrict, uint8_t*);  // the device's command-buffer pools
 void sub_82663088(PPCContext& __restrict, uint8_t*);  // the device's worker thread
@@ -103,25 +103,25 @@ u32 InitializePresentationParameters(const Frame& caller, u32 dev, u32 params) {
   d.SetW(21548, f.Get(mode + 4));
 
   if (!f.Get(params + 60)) {
-    const u32 front = f.Call(Direct3DDevice_CreateTexture, {width, height, 1, 1, 0, format, 0, 3});
+    const u32 front = f.Call(D3DDevice_CreateTexture, {width, height, 1, 1, 0, format, 0, 3});
     if (!front) return 0;
     d.SetW(14828, front);
   }
   if (!f.Get(params + 56)) {
-    const u32 back = f.Call(sub_82655FE8, {width, height, back_format, multisample, 0});
+    const u32 back = f.Call(D3DDevice_CreateSurface, {width, height, back_format, multisample, 0});
     if (!back) return 0;
     d.SetW(14832, back);
-    f.Call(sub_8227AB68, {dev, 0, back});
+    f.Call(D3DDevice_SetRenderTarget, {dev, 0, back});
   }
   if (f.Get(params + 36)) {
-    const u32 depth = f.Call(sub_82655FE8, {width, height, depth_format, multisample, 0});
+    const u32 depth = f.Call(D3DDevice_CreateSurface, {width, height, depth_format, multisample, 0});
     if (!depth) return 0;
     d.SetW(14824, depth);
-    f.Call(sub_8227AF40, {dev, depth});
+    f.Call(D3DDevice_SetDepthStencilSurface, {dev, depth});
   }
   std::memcpy(f.G(dev + 13544), f.G(params), 124);
   if ((format & 0x3FFC0000u) != 0x24900000u) d.SetW(13608, texture_format | 0x28280100u);
-  f.Call(sub_8265F688, {dev, params + 96});
+  f.Call(D3DDevice_SetScalerParameters, {dev, params + 96});
 
   // A linear ramp, three channels of 512 bytes from +128.
   const u32 table = f.sp + 128;
@@ -130,7 +130,7 @@ u32 InitializePresentationParameters(const Frame& caller, u32 dev, u32 params) {
       const u16 value = u16(((i * 1023) / 255 << 6) & 0xFFC0);
       for (u32 channel = 0; channel < 3; ++channel) StoreBE16(f.G(table + channel * 512 + i * 2), value);
     }
-    f.Call(sub_8264D948, {dev, 0, table});
+    f.Call(D3DDevice_SetGammaRamp, {dev, 0, table});
   } else {
     // Piecewise linear: 128 (base, delta) pairs per channel.
     for (u32 i = 0; i < 128; ++i) {
@@ -142,7 +142,7 @@ u32 InitializePresentationParameters(const Frame& caller, u32 dev, u32 params) {
         StoreBE16(f.G(table + channel * 512 + i * 4 + 2), delta);
       }
     }
-    f.Call(sub_8264DA18, {dev, 0, table});
+    f.Call(D3DDevice_SetPWLGamma, {dev, 0, table});
   }
   d.SetW(16708, 0xFFFFFFFFu);
   return 1;
@@ -173,15 +173,15 @@ bool InitializeHardwareDevice(PPCContext& ctx, uint8_t* base) {
   f.Put(slot, dev);
   StoreBE16(f.G(f.sp + 80), 0);
   if (int32_t(f.Call(__imp__ExGetXConfigSetting, {3, 10, dev + 16716, 4, f.sp + 80})) < 0) return true;
-  if (f.Call(sub_82657508, {dev, params + 72}) != 0) return true;
+  if (f.Call(D3DDevice_SetRingBufferParameters, {dev, params + 72}) != 0) return true;
   if (!f.Call(sub_8264DDA8, {dev})) return true;
   if (!f.Call(sub_82663088, {dev})) return true;
   if (!f.Call(sub_8264E3D8, {dev})) return true;
   d.SetW(21560, 0xFFFFFFFFu);
   d.SetW(21564, 0xFFFFFFFFu);
-  f.Call(sub_82663208, {dev});
+  f.Call(D3D_ResetDeviceRegisters, {dev});
   if (!InitializePresentationParameters(f, dev, params)) return true;
-  f.Call(sub_826597C8, {dev});
+  f.Call(D3D_InitializeApiState, {dev});
   f.Call(sub_822399D8, {0, 0xB1800000u});
 
   // The debug monitor's state, when one is attached, is pointed at the device's counters.
@@ -196,14 +196,14 @@ bool InitializeHardwareDevice(PPCContext& ctx, uint8_t* base) {
     f.Put(monitor + 28, dev + 21576);
   }
 
-  f.Call(sub_82210AB0, {dev});
+  f.Call(D3D_CDevice_KickOff, {dev});
   f.Call(sub_82224858, {f.sp + 88});
   const float frequency = float(double(int64_t(LoadBE64(f.G(f.sp + 88)))));
   PutFloat(f, dev + 21588, frequency);
   PutFloat(f, dev + 21592, float(double(GetFloat(f, kTimerScale)) / double(frequency)));
   f.Call(sub_8265D7D0, {dev});
-  f.Call(sub_82289F08, {dev, 1, 1});
-  f.Call(sub_82287D38, {dev, 0});
+  f.Call(D3D_CaptureRing, {dev, 1, 1});
+  f.Call(D3D_ResetAllState, {dev, 0});
   if (TitleProcess(f)) {
     for (u32 i = 0; i < 41; ++i) d.SetW(23380 + 4 * i, 0xFFFFFFFFu);
   }

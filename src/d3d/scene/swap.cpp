@@ -24,17 +24,17 @@
 #include <rex/ppc/context.h>
 
 extern "C" {
-REX_FUNC(sub_82210AB0);  // CDevice::KickOff
-REX_FUNC(sub_8228A748);  // D3D::SynchronizeToPresentationInterval
-REX_FUNC(sub_8265F688);  // D3DDevice_SetScalerParameters
-REX_FUNC(sub_822873E8);  // CDevice::StartNewSegment
-REX_FUNC(sub_8228F558);  // CDevice::BlockOnFence
-REX_FUNC(sub_8264DCD0);  // D3D_CBlocker_Check
-void sub_821ED560(PPCContext& __restrict, uint8_t*);
-void sub_82287D38(PPCContext& __restrict, uint8_t*);
+REX_FUNC(D3D_CDevice_KickOff);
+REX_FUNC(D3D_SynchronizeToPresentationInterval);
+REX_FUNC(D3DDevice_SetScalerParameters);
+REX_FUNC(D3D_CDevice_StartNewSegment);
+REX_FUNC(D3D_CDevice_BlockOnFence);
+REX_FUNC(D3D_CBlocker_Check);
+void D3D_SwapNotify(PPCContext& __restrict, uint8_t*);
+void D3D_ResetAllState(PPCContext& __restrict, uint8_t*);
 // The kernel's video calls the original makes (VdSwap, VdGetSystemCommandBuffer, ...) are not made: the
 // present is recorded directly and the process type and the system command buffer are done below.
-void sub_8264DC08(PPCContext& __restrict, uint8_t*);  // CBlocker cleanup
+void D3D_CBlocker_Finish(PPCContext& __restrict, uint8_t*);  // CBlocker cleanup
 }
 
 namespace renut::d3d::port {
@@ -43,7 +43,7 @@ namespace {
 struct Frame : GuestFrame {
   using GuestFrame::GuestFrame;
 
-  u32 Kick(u32 device) const { return Call(sub_82210AB0, {device}); }
+  u32 Kick(u32 device) const { return Call(D3D_CDevice_KickOff, {device}); }
 };
 
 u32 GpuOf(u32 address) {
@@ -168,7 +168,7 @@ bool Swap(PPCContext& ctx, uint8_t* base) {
 
   if (scaler_changed) {
     std::memcpy(f.G(dev + 0x3548), f.G(parameters), 0x1C);
-    f.Call(sub_8265F688, {dev, parameters});
+    f.Call(D3DDevice_SetScalerParameters, {dev, parameters});
   }
 
   const u32 front_gpu = GpuOf(f.Get(f.sp + 0x70));  // r29
@@ -217,15 +217,15 @@ bool Swap(PPCContext& ctx, uint8_t* base) {
     // the scaler's command buffer into the ring: nothing reads it, and the display is the host's.
     // What it also does is wait for the presentation interval, and kick.
     if (d.W(0x5DAC) & 4)
-      f.Call(sub_8228A748, {dev, 0});
+      f.Call(D3D_SynchronizeToPresentationInterval, {dev, 0});
     f.Kick(dev);
   } else if (d.W(0x5DAC) & 4) {
-    f.Call(sub_8228A748, {dev, front_gpu});
+    f.Call(D3D_SynchronizeToPresentationInterval, {dev, front_gpu});
   }
   // (Otherwise the original queues the front buffer's address and format as packets.)
 
   f.Put(f.sp + 0x54, r26);
-  f.Call(sub_821ED560, {dev, changes, f.Get(f.sp + 0x68), front_gpu, r30, f.Get(f.sp + 0x60),
+  f.Call(D3D_SwapNotify, {dev, changes, f.Get(f.sp + 0x68), front_gpu, r30, f.Get(f.sp + 0x60),
                         f.Get(f.sp + 0x64), r28});
 
   // (With a new mode on hardware the original also queues a register write and calls VdPersistDisplay,
@@ -234,9 +234,9 @@ bool Swap(PPCContext& ctx, uint8_t* base) {
   const u32 fence = d.W(0x2A9C);  // r30
   d.SetW(0x2AB0, fence);
   f.Kick(dev);
-  f.Call(sub_822873E8, {dev, d.W(0x3A40) >> 2});
+  f.Call(D3D_CDevice_StartNewSegment, {dev, d.W(0x3A40) >> 2});
   if (const u32 pending = d.W(0x3A5C))
-    f.Call(sub_8228F558, {dev, pending, 3, 0});
+    f.Call(D3D_CDevice_BlockOnFence, {dev, pending, 3, 0});
 
   if (d.W(0x5DAC) & 4) {
     // Never more than 15 swaps ahead of the ones presented (+16560 counts the swaps, +16568 the ones the
@@ -264,7 +264,7 @@ bool Swap(PPCContext& ctx, uint8_t* base) {
     d.SetW(0x3A5C, fence);
   }
   d.SetB(0x2ABD, d.B(0x2ABD) & 0xEF);
-  f.Call(sub_82287D38, {dev, 0});
+  f.Call(D3D_ResetAllState, {dev, 0});
   return true;
 }
 

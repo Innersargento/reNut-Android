@@ -30,7 +30,7 @@ namespace renut::d3d {
 namespace {
 
 constexpr const char* kNames[] = {
-#define X(symbol, name) #name,
+#define X(name) #name,
 #include "d3d/hooks/functions.h"
 #undef X
 };
@@ -219,7 +219,7 @@ void SetShaderDumpDirectory(std::string directory) {
 
 // The hooks: one REX_HOOK_RAW per entry of hooks/functions.h. They are strong definitions
 // of the recompiled functions' weak symbols; the generated body stays reachable as
-// __imp__<symbol>.
+// __imp__<name>.
 namespace renut::d3d {
 namespace {
 
@@ -244,6 +244,8 @@ using Original = void (*)(PPCContext& __restrict, uint8_t*);
 using namespace renut::d3d;
 
 // What happens to a call is decided by native_d3d::OnEnter and the handlers (Run).
-#define X(symbol, name)                                  REX_EXTERN(__imp__##symbol);                                        REX_HOOK_RAW(symbol) { Run(k##name, __imp__##symbol, ctx, base); }
+#define X(name)                \
+  REX_EXTERN(__imp__##name);     \
+  REX_HOOK_RAW(name) { Run(k##name, __imp__##name, ctx, base); }
 #include "d3d/hooks/functions.h"
 #undef X

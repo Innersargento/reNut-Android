@@ -11,16 +11,16 @@
 #include "guest/guest_mem.h"
 #include "platform/settings.h"
 
-REX_EXTERN(sub_82226730);  // D3DDevice_SetPixelShader
-REX_EXTERN(sub_8222A0A8);  // D3DDevice_SetVertexShader
-REX_EXTERN(sub_8226E8E0);  // D3DDevice_SetRenderState_BlendFactor
-REX_EXTERN(sub_8222F590);  // D3DDevice_SetSamplerState_MaxMipLevel
-REX_EXTERN(sub_8222F410);  // D3DDevice_SetTexture
-REX_EXTERN(sub_8222EFA8);  // D3DDevice_SetVertexShaderConstantFN
-REX_EXTERN(sub_8222F0D8);  // D3DDevice_SetPixelShaderConstantFN
-REX_EXTERN(sub_8222A408);  // D3DDevice_SetStreamSource
-REX_EXTERN(sub_8220EE38);  // D3DDevice_SetIndices
-REX_EXTERN(sub_826567C8);  // D3DDevice_DrawIndexedVertices
+REX_EXTERN(D3DDevice_SetPixelShader);
+REX_EXTERN(D3DDevice_SetVertexShader);
+REX_EXTERN(D3DDevice_SetRenderState_BlendFactor);
+REX_EXTERN(D3DDevice_SetSamplerState_MaxMipLevel);
+REX_EXTERN(D3DDevice_SetTexture);
+REX_EXTERN(D3DDevice_SetVertexShaderConstantFN);
+REX_EXTERN(D3DDevice_SetPixelShaderConstantFN);
+REX_EXTERN(D3DDevice_SetStreamSource);
+REX_EXTERN(D3DDevice_SetIndices);
+REX_EXTERN(D3DDevice_DrawIndexedVertices);
 REX_EXTERN(sub_82B681C0);  // stream sort (when wanted > stream count)
 
 namespace renut::draw_bind {
@@ -139,18 +139,18 @@ class MaterialBinder {
   void Material(uint32_t b, uint32_t env, uint32_t mat_va, uint32_t pass) {
     const auto* mat = mem_.Ptr<MaterialDesc>(mat_va);
     BindIfChanged(b, kPixelShader, mat->pixel_shader,
-                  [&](uint32_t v) { Call(sub_82226730, Dev(b), mem_.Read<uint32_t>(v)); });
+                  [&](uint32_t v) { Call(D3DDevice_SetPixelShader, Dev(b), mem_.Read<uint32_t>(v)); });
     BindIfChanged(b, kTextures, mat->textures, [&](uint32_t v) { Textures(b, env, v); });
     BindIfChanged(b, kBlend, mat->blend, [&](uint32_t v) {
-      if (int32_t(pass) == 3) Call(sub_8226E8E0, Dev(b), mem_.Read<uint32_t>(v));
+      if (int32_t(pass) == 3) Call(D3DDevice_SetRenderState_BlendFactor, Dev(b), mem_.Read<uint32_t>(v));
     });
     BindIfChanged(b, kConstants, mat->constants, [&](uint32_t v) { Constants(b, env, v); });
     BindIfChanged(b, kVertexShader, mat->vertex_shader,
-                  [&](uint32_t v) { Call(sub_8222A0A8, Dev(b), mem_.Read<uint32_t>(v)); });
+                  [&](uint32_t v) { Call(D3DDevice_SetVertexShader, Dev(b), mem_.Read<uint32_t>(v)); });
     BindIfChanged(b, kStreams, mat->streams, [&](uint32_t v) { Streams(b, env, v); });
 
     const uint32_t s0 = mat->stream0;
-    Call(sub_8222A408, Dev(b), 0, mem_.Read<uint32_t>(s0), 0, mem_.Read<uint32_t>(s0 + 4), 1);
+    Call(D3DDevice_SetStreamSource, Dev(b), 0, mem_.Read<uint32_t>(s0), 0, mem_.Read<uint32_t>(s0 + 4), 1);
     Draws(b, env, mat->draws);
   }
 
@@ -225,7 +225,7 @@ class MaterialBinder {
 
       const bool use_wanted = wanted != 0 && mem_.Read<uint8_t>(wanted + 48) == mem_.Read<uint8_t>(fallback + 48);
       const uint32_t texture = use_wanted ? wanted : fallback;
-      Call(sub_8222F590, dev, slot, use_wanted ? 0u : 1u, texture);
+      Call(D3DDevice_SetSamplerState_MaxMipLevel, dev, slot, use_wanted ? 0u : 1u, texture);
 
       uint32_t resource;
       if (mem_.Read<uint32_t>(texture + 28) != 4) {
@@ -236,7 +236,7 @@ class MaterialBinder {
         const uint32_t frame = mem_.Read<uint8_t>(frames + slot);
         resource = mem_.Read<uint32_t>((frame << 2) + mem_.Read<uint32_t>(texture + 52));
       }
-      Call(sub_8222F410, Dev(b), slot, resource, dirty_bit);
+      Call(D3DDevice_SetTexture, Dev(b), slot, resource, dirty_bit);
     }
   }
 
@@ -253,10 +253,10 @@ class MaterialBinder {
         Call(fn, Dev(b), start, data, regs, ConstantMask(start, regs));
       }
     };
-    upload(sub_8222EFA8, 0, 16, false);
-    upload(sub_8222EFA8, 4, 112, true);
-    upload(sub_8222F0D8, 8, 208, false);
-    upload(sub_8222F0D8, 12, 304, true);
+    upload(D3DDevice_SetVertexShaderConstantFN, 0, 16, false);
+    upload(D3DDevice_SetVertexShaderConstantFN, 4, 112, true);
+    upload(D3DDevice_SetPixelShaderConstantFN, 8, 208, false);
+    upload(D3DDevice_SetPixelShaderConstantFN, 12, 304, true);
   }
 
   // sub_823A9D70
@@ -284,7 +284,7 @@ class MaterialBinder {
     for (uint32_t k = 1; k - 1 < n; ++k) {
       const uint32_t index = mem_.Read<uint32_t>(order + 4 * (k - 1));
       const uint32_t group = (uint32_t(uint64_t(95 - uint64_t(k)) * 21846) >> 16) + 32;
-      Call(sub_8222A408, Dev(b), k, mem_.Read<uint32_t>(((index + 2) << 3) + set), 0,
+      Call(D3DDevice_SetStreamSource, Dev(b), k, mem_.Read<uint32_t>(((index + 2) << 3) + set), 0,
            mem_.Read<uint32_t>((index << 3) + set + 20), Shr(kTopBit, group & 0xFF));
     }
 
@@ -304,7 +304,7 @@ class MaterialBinder {
         uint32_t(int64_t(mem_.Read<int32_t>(b + kBonesPerDraw)) * verts) + mem_.Read<uint32_t>(b + kDrawnBones));
     mem_.Write<uint32_t>(b + kDrawCount,
                          mem_.Read<uint32_t>(b + kDrawCount) + (tail_bones > 0 ? 1u : 0u) + uint32_t(batches));
-    Call(sub_8220EE38, Dev(b), mem_.Read<uint32_t>(draw));
+    Call(D3DDevice_SetIndices, Dev(b), mem_.Read<uint32_t>(draw));
 
     if (mem_.Read<uint32_t>(b + kPalettes) == 0) {
       const bool record_motion = renut::SceneUpscaleWanted();
@@ -338,11 +338,11 @@ class MaterialBinder {
   }
 
   void SetVSConst(uint32_t b, uint32_t reg, uint32_t data, uint32_t count) {
-    Call(sub_8222EFA8, Dev(b), reg, data, count, ConstantMask(reg, count));
+    Call(D3DDevice_SetVertexShaderConstantFN, Dev(b), reg, data, count, ConstantMask(reg, count));
   }
 
   void DrawIndexed(uint32_t b, int64_t index_count) {
-    Call(sub_826567C8, Dev(b), 4, 0, 0, uint64_t(index_count));
+    Call(D3DDevice_DrawIndexedVertices, Dev(b), 4, 0, 0, uint64_t(index_count));
   }
 
   void Call(GuestFn fn, uint64_t r3, uint64_t r4 = 0, uint64_t r5 = 0, uint64_t r6 = 0, uint64_t r7 = 0,

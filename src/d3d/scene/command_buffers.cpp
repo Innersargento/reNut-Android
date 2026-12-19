@@ -1,7 +1,7 @@
 // D3DDevice_BeginCommandBuffer, EndCommandBuffer and RunCommandBuffer, natively (see
 // command_buffers.h).
 //
-// Translated from this executable's own code (sub_82657CB0, sub_826582A0 and sub_82222888, read off
+// Translated from this executable's own code (D3DDevice_BeginCommandBuffer, D3DDevice_EndCommandBuffer and D3DDevice_RunCommandBuffer, read off
 // the recompiled code), not from reNut's; the offsets are this release's. The native front end has opened the
 // buffer's host list (Begin) or closes it (End) before these run: the draws a recording device makes
 // are recorded on the host, and the buffer's memory never holds what the GPU would run.
@@ -43,9 +43,9 @@
 constexpr uint32_t kListsAhead = 32;
 
 extern "C" {
-REX_FUNC(sub_82223270);  // D3D::SetSurfaceClip (hooked: the front end records the clip)
-void sub_82658818(PPCContext& __restrict, uint8_t*);  // the one-pass Z pass set-up
-void sub_8264E1A8(PPCContext& __restrict, uint8_t*);  // unbinds the targets, shaders, streams
+REX_FUNC(D3D_SetSurfaceClip);  // D3D::SetSurfaceClip (hooked: the front end records the clip)
+void D3D_SetupTileExtent(PPCContext& __restrict, uint8_t*);  // the one-pass Z pass set-up
+void D3DDevice_UnsetAll(PPCContext& __restrict, uint8_t*);  // unbinds the targets, shaders, streams
 }
 
 namespace renut::d3d::port {
@@ -78,7 +78,7 @@ constexpr u32 kAllocatorSizeCopy = 14912;
 constexpr u32 kMaxTiles = 16;
 constexpr u32 kOutOfMemoryHresult = 0x8007000E;
 
-// The call list RunCommandBuffer (sub_82222888) walks: the buffer's +116 points at a chain of nodes
+// The call list RunCommandBuffer (D3DDevice_RunCommandBuffer) walks: the buffer's +116 points at a chain of nodes
 // {next, count, count x {size, address}}, in either of its two modes, and it reads the first node
 // without a null test. The segments the original builds there are not built, so every ended buffer
 // names this one node, with one empty call: Run writes an empty indirect call for it into the ring
@@ -100,7 +100,7 @@ bool Enabled() {
   return EmptyCallList();
 }
 
-// sub_82223270's arguments: a signed 16-bit field of the window scissor words.
+// D3D_SetSurfaceClip's arguments: a signed 16-bit field of the window scissor words.
 i32 LowHalf(u32 word) { return i32(word << 17) >> 17; }
 i32 HighHalf(u32 word) { return i32(word << 1) >> 17; }
 
@@ -110,12 +110,12 @@ i32 HighHalf(u32 word) { return i32(word << 1) >> 17; }
 void SetWindowClip(const GuestFrame& f, Device d, u64 last_tags) {
   if ((last_tags & (u64(7) << 46)) == (u64(7) << 46)) return;
   const u32 top_left = d.W(kWindowTopLeft), bottom_right = d.W(kWindowBottomRight);
-  f.Call(sub_82223270, {d.va, u32(LowHalf(top_left)), u32(HighHalf(top_left)), u32(LowHalf(bottom_right)),
+  f.Call(D3D_SetSurfaceClip, {d.va, u32(LowHalf(top_left)), u32(HighHalf(top_left)), u32(LowHalf(bottom_right)),
                         u32(HighHalf(bottom_right))});
 }
 
 // D3DDevice_BeginCommandBuffer(device, buffer, flags, inheritTags, persistTags, rects, count)
-// (sub_82657CB0): this release's has the persist tags that reNut's (title update 3) dropped; they
+// (D3DDevice_BeginCommandBuffer): this release's has the persist tags that reNut's (title update 3) dropped; they
 // are not read.
 bool BeginCommandBuffer(PPCContext& ctx, uint8_t* base) {
   if (!Enabled()) return false;
@@ -210,7 +210,7 @@ bool BeginCommandBuffer(PPCContext& ctx, uint8_t* base) {
     d.SetW(13188, 0);
     d.SetW(12720, 2);
     if (flags & 0x40) {
-      f.Call(sub_82658818, {dev, (flags >> 7) & 1, count, extent_x, extent_y});
+      f.Call(D3D_SetupTileExtent, {dev, (flags >> 7) & 1, count, extent_x, extent_y});
       g.SetW(buffer + kBufferFlags, g.W(buffer + kBufferFlags) | 0x20000);
     }
   }
@@ -241,7 +241,7 @@ bool BeginCommandBuffer(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-// D3DDevice_EndCommandBuffer(device) (sub_826582A0).
+// D3DDevice_EndCommandBuffer(device) (0x826582A0).
 bool EndCommandBuffer(PPCContext& ctx, uint8_t* base) {
   if (!Enabled()) return false;
   Device d = DeviceAt(base, ctx.r3.u32);
@@ -257,7 +257,7 @@ bool EndCommandBuffer(PPCContext& ctx, uint8_t* base) {
   // lets go of what it had bound.
   if (g.W(buffer + kBufferFlags) & 0x8000) {
     for (u32 i = 0; i < 5; ++i) d.SetPending(i, 0);
-    f.Call(sub_8264E1A8, {dev});
+    f.Call(D3DDevice_UnsetAll, {dev});
   }
   // The last kick: the ring starts over in the sink.
   renut::native_d3d::RewindRecordingRing(base, dev);
@@ -272,7 +272,7 @@ bool EndCommandBuffer(PPCContext& ctx, uint8_t* base) {
   g.SetW(buffer + kBufferCallList, EmptyCallList());
   const bool out_of_memory = (d.B(off::Flags1) & 0x20) != 0;
   g.SetW(buffer + kBufferFlags, Insert(g.W(buffer + kBufferFlags), out_of_memory ? 7 : 1, 0, 4));
-  // CDevice::MarkAsOutOfMemory (sub_82657160), stubbed as reNut's End does: the original points the
+  // CDevice::MarkAsOutOfMemory (D3D_CDevice_MarkAsOutOfMemory), stubbed as reNut's End does: the original points the
   // ring at the device's side buffer so nothing is written until the next Begin; the ring is the sink
   // here (rewound above), so only the flag is left, which Begin clears.
   d.SetB(off::Flags1, d.B(off::Flags1) | 0x20);
@@ -280,7 +280,7 @@ bool EndCommandBuffer(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-// D3DDevice_RunCommandBuffer(device, buffer, predication) (sub_82222888). The front end has
+// D3DDevice_RunCommandBuffer(device, buffer, predication) (0x82222888). The front end has
 // recorded the buffer's list into the device's (and flushed the state the buffer inherits); what the
 // original does besides writing packets is the device's bookkeeping, which stays:
 //  * the dirty words the buffer inherits are cleared (the original writes that state out first);

@@ -556,7 +556,7 @@ void Flush(Device& d, const uint64_t (&masks)[5]) {
   if (d2) {
     if (d2 & 0x1E0000) d2 = PendingShaders(d, d2);
     if (U64(base, dev + kPredicatedMask) & d2) {
-      // SetPending_Predicated (sub_8226AAB8): predicated tiling's band
+      // SetPending_Predicated (D3D_EmitSurfaceState): predicated tiling's band
       // windows. One pass on the host; counted to see it never comes.
       Bump(g_counts.set_pending_predicated);
     }

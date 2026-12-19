@@ -17,23 +17,23 @@
 
 extern "C" {
 // Hooked entry points: the native front end and the other ports run them.
-REX_FUNC(sub_82210AB0);  // CDevice::KickOff
-REX_FUNC(sub_8227AB68);  // D3DDevice_SetRenderTarget
-REX_FUNC(sub_8228A748);  // D3D::SynchronizeToPresentationInterval
-REX_FUNC(sub_8222D6C8);  // D3DDevice_Resolve
-REX_FUNC(sub_82223178);  // D3DDevice_SetScissorRect
-REX_FUNC(sub_82287590);  // D3DDevice_Swap
-REX_FUNC(sub_82656208);  // D3DDevice_BeginIndexedVertices
-REX_FUNC(sub_82223560);  // D3D::ClearF
-REX_FUNC(sub_822811A0);  // D3DDevice_ClearF
-REX_FUNC(sub_822052C8);  // D3D::InsertCallback
-void sub_82222F20(PPCContext& __restrict, uint8_t*);  // the viewport from floats
+REX_FUNC(D3D_CDevice_KickOff);
+REX_FUNC(D3DDevice_SetRenderTarget);
+REX_FUNC(D3D_SynchronizeToPresentationInterval);
+REX_FUNC(D3DDevice_Resolve);
+REX_FUNC(D3DDevice_SetScissorRect);
+REX_FUNC(D3DDevice_Swap);
+REX_FUNC(D3DDevice_BeginIndexedVertices);
+REX_FUNC(D3D_ClearF);
+REX_FUNC(D3DDevice_ClearF);
+REX_FUNC(D3D_InsertCallback);
+void D3D_SetViewport(PPCContext& __restrict, uint8_t*);  // the viewport from floats
 void sub_826593F8(PPCContext& __restrict, uint8_t*);  // gamma ramp -> table
 void sub_82659490(PPCContext& __restrict, uint8_t*);  // PWL gamma -> table
 void __imp__KeGetCurrentProcessType(PPCContext& __restrict, uint8_t*);  // the device type
-void sub_8265F3B0(PPCContext& __restrict, uint8_t*);  // scaler fit
-void sub_82654FD8(PPCContext& __restrict, uint8_t*);  // export fence packet
-void sub_82655130(PPCContext& __restrict, uint8_t*);  // export fence packet, end
+void D3D_FitScalerParameters(PPCContext& __restrict, uint8_t*);  // scaler fit
+void D3D_ExportBegin(PPCContext& __restrict, uint8_t*);  // export fence packet
+void D3D_ExportEnd(PPCContext& __restrict, uint8_t*);  // export fence packet, end
 }
 
 namespace renut::d3d::port {
@@ -47,7 +47,7 @@ using Fn = GuestFn;
 struct Frame : GuestFrame {
   using GuestFrame::GuestFrame;
 
-  u32 Kick(u32 device) const { return Call(sub_82210AB0, {device}); }
+  u32 Kick(u32 device) const { return Call(D3D_CDevice_KickOff, {device}); }
 };
 
 u32 GpuOf(u32 address) {
@@ -69,8 +69,8 @@ bool Present(PPCContext& ctx, uint8_t* base) {
   for (u32 i = 0; i < 4; ++i)
     f.Put(f.sp + 0x90 + 4 * i, d.W(0x3184 + 4 * i));
 
-  f.Call(sub_8227AB68, {dev, 0, d.W(0x39F0)});
-  f.Call(sub_8228A748, {dev, 0});
+  f.Call(D3DDevice_SetRenderTarget, {dev, 0, d.W(0x39F0)});
+  f.Call(D3D_SynchronizeToPresentationInterval, {dev, 0});
 
   // Resolve(device, 0, 0, front buffer, 0, 0, 0, clear colour): no clear flags, so the
   // colour (1.0, 1.0, 0.0, 0.0 from the executable's constants) is never read.
@@ -82,7 +82,7 @@ bool Present(PPCContext& ctx, uint8_t* base) {
   f.Put(f.sp + 0x54, 0);
   f.Put(f.sp + 0x5C, 0);
   f.Put(f.sp + 0x64, 0);
-  f.Call(sub_8222D6C8, {dev, 0, 0, d.W(0x39EC), 0, 0, 0, f.sp + 0x80});
+  f.Call(D3DDevice_Resolve, {dev, 0, 0, d.W(0x39EC), 0, 0, 0, f.sp + 0x80});
 
   f.Kick(dev);
 
@@ -97,10 +97,10 @@ bool Present(PPCContext& ctx, uint8_t* base) {
     call.f5.f64 = std::bit_cast<float>(f.Get(f.sp + 0xB0));
     call.f6.f64 = std::bit_cast<float>(f.Get(f.sp + 0xB4));
     call.r10.u32 = f.Get(f.sp + 0xB8);
-    sub_82222F20(call, base);
+    D3D_SetViewport(call, base);
   }
-  f.Call(sub_82223178, {dev, f.sp + 0x90});
-  f.Call(sub_82287590, {dev, d.W(0x39EC), dev + 0x3548});
+  f.Call(D3DDevice_SetScissorRect, {dev, f.sp + 0x90});
+  f.Call(D3DDevice_Swap, {dev, d.W(0x39EC), dev + 0x3548});
   return true;
 }
 
@@ -141,7 +141,7 @@ bool SetScalerParameters(PPCContext& ctx, uint8_t* base) {
   const u32 stored = d.va + 0x359C;
   std::memcpy(f.G(stored), f.G(local), 0x38);
   d.SetB(0x2ABE, d.B(0x2ABE) | 0x10);
-  f.Call(sub_8265F3B0, {d.va, width, height, stored, local, 0});
+  f.Call(D3D_FitScalerParameters, {d.va, width, height, stored, local, 0});
   // The original then hands the source and display sizes and the fitted scaler to the video kernel
   // (VdCallGraphicsNotificationRoutines), which programs the display's scaler: the host's display does the
   // scaling, so there is nobody to tell.
@@ -161,7 +161,7 @@ bool InsertCallback(PPCContext& ctx, uint8_t* base) {
   u32 ring = d.W(48);
   if (ring > d.W(56))
     ring = f.Kick(d.va);
-  const u32 cursor = f.Call(sub_822052C8, {d.va, ring, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32});
+  const u32 cursor = f.Call(D3D_InsertCallback, {d.va, ring, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32});
   d.SetW(48, cursor);
   ctx.r3.u64 = cursor;
   return true;
@@ -182,7 +182,7 @@ bool DrawIndexedVerticesUP(PPCContext& ctx, uint8_t* base) {
             vertices = ctx.r10.u32;
   const u32 stride = LoadBE32(renut::GuestPtr(base, ctx.r1.u32 + 0x54));
   f.Put(f.sp + 0x54, f.sp + 0x60);
-  const u32 result = f.Call(sub_82656208, {d.va, primitive, 0u - start, vertex_count, index_count,
+  const u32 result = f.Call(D3DDevice_BeginIndexedVertices, {d.va, primitive, 0u - start, vertex_count, index_count,
                                            format, stride, f.sp + 0x64});
   ctx.r3.u64 = result;
   if (result != 0)
@@ -227,7 +227,7 @@ bool BeginExport(PPCContext& ctx, uint8_t* base) {
   f.Put(d.va + (index + 0xA26) * 4, GpuOf(ExportBase(f, resource)));
   d.SetQ(0x10, d.Q(0x10) | ((u64(1) << 63) >> ((index + 0xC) & 0x7F)));
   if (d.W(kExportDepth) == 0 && (kind == 0xA || d.W(kExportDone) == 0))
-    f.Call(sub_82654FD8, {d.va});
+    f.Call(D3D_ExportBegin, {d.va});
   d.SetW(kExportKind, kind & 3);
   d.SetW(kExportDone, 0);
   d.SetW(kExportDepth, d.W(kExportDepth) + 1);
@@ -256,9 +256,9 @@ bool EndExport(PPCContext& ctx, uint8_t* base) {
   d.SetW(kExportDepth, depth);
   if (depth == 0 && kind != 1) {
     if (kind != 2)
-      f.Call(sub_82655130, {d.va});
+      f.Call(D3D_ExportEnd, {d.va});
   } else {
-    f.Call(sub_82654FD8, {d.va});
+    f.Call(D3D_ExportBegin, {d.va});
   }
   d.SetW(kExportDone, (d.W(kExportDepth) == 0 && kind == 1) ? 1 : 0);
   return true;
@@ -295,7 +295,7 @@ bool ClearF(PPCContext& ctx, uint8_t* base) {
   call.r1.u32 = f.sp;
   call.r5.u32 = rects;
   call.r7.u32 = r7;
-  sub_82223560(call, base);
+  D3D_ClearF(call, base);
   return true;
 }
 
@@ -327,7 +327,7 @@ bool Clear(PPCContext& ctx, uint8_t* base) {
     call.r5.u32 = rect;
     call.r6.u32 = vector;
     call.r8.u32 = stencil;
-    sub_822811A0(call, base);
+    D3DDevice_ClearF(call, base);
   };
   if (rects == 0) {
     clear(0);

@@ -84,7 +84,7 @@ void KickDevice(PPCContext& ctx, uint8_t* base, uint32_t dev) {
     PPCContext call = ctx;
     call.r3.u32 = dev;
     call.r4.u32 = U32(base, dev + kRingWrite);
-    sub_82278528(call, base);
+    D3D_CDevice_SetFence(call, base);
     {
       std::lock_guard lock(g_front.mutex);
       Publish();
@@ -99,7 +99,7 @@ uint32_t RingSinkAddress() { return RingSink(); }
 
 void RewindRecordingRing(uint8_t* base, uint32_t device) { RewindRing(base, device); }
 
-// D3DDevice_SetRingBufferParameters(device, parameters) (sub_82657508), the device's first act.
+// D3DDevice_SetRingBufferParameters(device, parameters) (0x82657508), the device's first act.
 // The original allocates the ring and its secondary segment, registers them with the kernel's
 // video code (VdInitializeRingBuffer, VdEnableRingBufferRPtrWriteBack) and writes the packets that
 // set the GPU up. None of that is needed: the ring is a stub. What the rest of Direct3D reads
@@ -136,7 +136,7 @@ void SetRingBufferParameters(PPCContext& ctx, uint8_t* base) {
   fields[0] = 0, fields[1] = 1, fields[2] = 0x08, fields[3] = 0x00;
 }
 
-// CDevice::BeginRingAlloc(device, dwords, alignment) (sub_8222D240): room for inline data. The
+// CDevice::BeginRingAlloc(device, dwords, alignment) (D3D_CDevice_BeginRingAlloc): room for inline data. The
 // inline draws a recording device makes are hooked and take their data from their own scratch
 // (ScratchAlloc, which the list names by address), so what the ring scratch holds here is not
 // something a list reads.
@@ -145,13 +145,13 @@ bool BeginRingAlloc(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-// D3D::RingAllocate(device, flags, &bytes, alignment) (sub_8222D3E0): the same, by byte count.
+// D3D::RingAllocate(device, flags, &bytes, alignment) (D3D_RingAllocate): the same, by byte count.
 bool RingAllocate(PPCContext& ctx, uint8_t* base) {
   ctx.r3.u64 = ctx.r5.u32 ? RingData(U32(base, ctx.r5.u32), ctx.r6.u32) : 0;
   return true;
 }
 
-// CDevice::StartNewSegment(device, dwords) (sub_822873E8): the next ring segment, which here is the
+// CDevice::StartNewSegment(device, dwords) (D3D_CDevice_StartNewSegment): the next ring segment, which here is the
 // sink again.
 bool StartNewSegment(PPCContext& ctx, uint8_t* base) {
   const uint32_t dev = ctx.r3.u32;
@@ -160,7 +160,7 @@ bool StartNewSegment(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-// CDevice::BeginRingBig(device, dwords) (sub_821F7C18): room for dwords in the ring. When the
+// CDevice::BeginRingBig(device, dwords) (D3D_ReserveRing): room for dwords in the ring. When the
 // segment is full the original kicks, starts a new segment, and gives 0 if even that is too small.
 bool ReserveRing(PPCContext& ctx, uint8_t* base) {
   const uint32_t dev = ctx.r3.u32;
@@ -180,7 +180,7 @@ bool ReserveRing(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-// D3D::InvalidateRange(device, address, size) (sub_8226BA20): the original kicks when the ring is past
+// D3D::InvalidateRange(device, address, size) (D3D_InvalidateRange): the original kicks when the ring is past
 // its guarantee and writes an invalidate packet there (eleven dwords). Nothing reads the ring, so it
 // writes none and the ring stays where it is; the result is the ring pointer, as the original's.
 bool InvalidateRange(PPCContext& ctx, uint8_t* base) {
@@ -197,17 +197,17 @@ bool InvalidateRange(PPCContext& ctx, uint8_t* base) {
 // device flag the original sets.
 constexpr uint32_t kListLink = 4, kListCursor = 8, kListEnd = 12;
 
-// D3D::CList_Terminate(list) [sub_8220F408]: patched the last link and closed the list.
+// D3D::CList_Terminate(list) [D3D_CList_Terminate]: patched the last link and closed the list.
 bool ListTerminate(PPCContext& ctx, uint8_t* base) {
   S32(base, ctx.r3.u32 + kListEnd, 0);
   return true;
 }
 
-// D3D::CList_Link(list, first, cursor) [sub_8220F450]: chained a new chunk in. Its two callers (the
+// D3D::CList_Link(list, first, cursor) [D3D_CList_Link]: chained a new chunk in. Its two callers (the
 // indirect queues) are stubs.
 bool ListLink(PPCContext&, uint8_t*) { return true; }
 
-// D3D::CList_Grow(list) [sub_8220F800]: a fresh chunk from the ring. The list starts over in the sink.
+// D3D::CList_Grow(list) [D3D_CList_Grow]: a fresh chunk from the ring. The list starts over in the sink.
 bool ListGrow(PPCContext& ctx, uint8_t* base) {
   const uint32_t sink = RingSink();
   if (!sink) return false;
@@ -220,27 +220,27 @@ bool ListGrow(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-// D3D::AppendRegisters(device, cursor, ...) [sub_821E2940]: register writes as packets; the cursor
+// D3D::AppendRegisters(device, cursor, ...) [D3D_AppendRegisters]: register writes as packets; the cursor
 // comes back where it was.
 bool AppendRegisters(PPCContext& ctx, uint8_t*) {
   ctx.r3.u64 = ctx.r4.u32;
   return true;
 }
 
-// D3D::QueueIndirectRange(device, cursor, ...) [sub_822105F0]: the cursor comes back as given.
+// D3D::QueueIndirectRange(device, cursor, ...) [D3D_QueueIndirectRange]: the cursor comes back as given.
 bool QueueIndirectRange(PPCContext& ctx, uint8_t*) {
   ctx.r3.u64 = ctx.r4.u32;
   return true;
 }
 
-// CDevice::CreateInvalidateBuffer(device, ?, &buffer) [sub_822108B8]: no buffer, as the original
+// CDevice::CreateInvalidateBuffer(device, ?, &buffer) [D3D_CDevice_CreateInvalidateBuffer]: no buffer, as the original
 // answers when it needs none.
 bool CreateInvalidateBuffer(PPCContext& ctx, uint8_t* base) {
   if (ctx.r5.u32) S32(base, ctx.r5.u32, 0);
   return true;
 }
 
-// CDevice::MarkAsOutOfMemory(device) [sub_82657160]: the original points the ring at the side buffer;
+// CDevice::MarkAsOutOfMemory(device) [D3D_CDevice_MarkAsOutOfMemory]: the original points the ring at the side buffer;
 // the ring is the sink, so what is left is the flag Begin clears, and a valid ring for the device
 // (Direct3D_CreateDevice calls this before SetRingBufferParameters).
 bool MarkAsOutOfMemory(PPCContext& ctx, uint8_t* base) {
@@ -249,7 +249,7 @@ bool MarkAsOutOfMemory(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-// CDevice::GrowIndirectList1/2(device) [sub_82657A20 / sub_82657AE8]: the next chunk of the list of
+// CDevice::GrowIndirectList1/2(device) [D3D_GrowIndirectList1 / D3D_GrowIndirectList2]: the next chunk of the list of
 // resources a command buffer names, whose only reader (the original Run, with StampFences) is gone.
 // The chunk is the sink; the result is the cursor.
 bool GrowIndirectList(PPCContext& ctx, uint8_t* base, uint32_t cursor, uint32_t entries) {
@@ -262,7 +262,7 @@ bool GrowIndirectList(PPCContext& ctx, uint8_t* base, uint32_t cursor, uint32_t 
   return true;
 }
 
-// D3D::SetSurfaceClip(device, x1, y1, x2, y2) (sub_82223270) writes the window scissor and the per-tile clip
+// D3D::SetSurfaceClip(device, x1, y1, x2, y2) (D3D_SetSurfaceClip) writes the window scissor and the per-tile clip
 // packets into the ring, and kicks it first when it is past its guarantee: nothing else (it changes
 // the device only through the ring pointer), and the front end has recorded the clip itself. reNut on PC
 // hooks it to nothing. What kept this from being skipped before was a device recording a command buffer
@@ -275,13 +275,13 @@ bool SkipSurfaceClipOf(const uint8_t* base, uint32_t dev) {
   return !U32(base, dev + kRecording) || renut::d3d::port::NativeCommandBuffers();
 }
 
-// CDevice::BeginRingManual(device) (sub_82A11158): the ring pointer, nothing reserved.
+// CDevice::BeginRingManual(device) (D3D_CDevice_BeginRingManual): the ring pointer, nothing reserved.
 bool BeginRingManual(PPCContext& ctx, uint8_t* base) {
   ctx.r3.u64 = U32(base, ctx.r3.u32 + kRingWrite);
   return true;
 }
 
-// CDevice::SetFence(device, ring) (sub_82278528), without the packets. The original writes ten words
+// CDevice::SetFence(device, ring) (D3D_CDevice_SetFence), without the packets. The original writes ten words
 // at `ring` (two EVENT_WRITE_SHDs: the ring position to completion+4, the fence to completion+0),
 // remembers the ring position in +13240/+13244, completes the fence itself on a device with immediate
 // fences, and moves the fence tag on by 2. The writes go nowhere here, so what is kept is the rest:
@@ -390,7 +390,7 @@ bool SynchronizeToPresentationInterval(PPCContext& ctx, uint8_t* base) {
     list.words.push_back(1);
   }
   lock.unlock();
-  __imp__sub_8228A748(ctx, base);
+  __imp__D3D_SynchronizeToPresentationInterval(ctx, base);
   if (wait) {
     lock.lock();
     List& list = Current(dev);
@@ -473,7 +473,7 @@ std::array<WaitWatch, 8> g_watch;
 
 }  // namespace
 
-// D3D_CBlocker_Check(blocker) (sub_8264DCD0), the poll in every Direct3D wait: the game calls it in a
+// D3D_CBlocker_Check(blocker) (0x8264DCD0), the poll in every Direct3D wait: the game calls it in a
 // loop with nothing in between until the GPU has caught up. On the console each pass costs a few
 // hundred cycles the recompiler drops, so here the loop is a bare busy wait: tens of millions of calls
 // a second, three game threads at 100% (86% of the main thread's cycles, 60% of the process's). Only

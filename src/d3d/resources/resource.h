@@ -39,7 +39,7 @@ void UnlockConstantBuffer(u32 buffer);
 // D3DResource_Destroy: waits for the resource's fence, frees its data and header.
 void DestroyResource(u32 resource);
 
-// D3D's subresource layout (sub_82207680): where one level and array slice of a texture
+// D3D's subresource layout (D3D_GetSubresourceLayout): where one level and array slice of a texture
 // lies, and its dimensions.
 struct SubresourceInfo {
   u32 address = 0, row_pitch = 0, slice_bytes = 0, level_bytes = 0, tail_offset = 0;

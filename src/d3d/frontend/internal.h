@@ -14,8 +14,8 @@
 // Device layout, from the recompiled Direct3D (names from the symbol map of
 // etonedemid/reNut_linuxfixes): the device keeps every GPU register the game
 // sets in shadow blocks, and five 64-bit dirty masks say which parts a draw
-// still has to send. The draw functions (sub_826567C8 DrawIndexedVertices,
-// sub_8222C7A0 DrawVertices, sub_8222CC50 BeginVertices, ...) all begin with
+// still has to send. The draw functions (D3DDevice_DrawIndexedVertices,
+// D3DDevice_DrawVertices, D3DDevice_BeginVertices, ...) all begin with
 // the same flush, which is Flush() below:
 //
 //   dirty +0   vertex ALU constants  shadow +1920, 4 constants a bit -> 0x4000
@@ -26,14 +26,14 @@
 //   dirty +24  bits 0-31  fetch constants, 6 dwords a slot, shadow +1152 -> 0x4800
 //              bits 34-54 0x2280.. shadow +10596
 //   dirty +32  bits 0-37  0x2300.. shadow +10680   bits 38-45 0x2380.. +10832
-//              bits 49-54 clip planes (sub_8220E2B0) 0x2388.. shadow +10272
+//              bits 49-54 clip planes (D3D_EmitClipPlanes) 0x2388.. shadow +10272
 //              bit 56     booleans and loops 0x4900-0x4927, shadow +10112
 //   +40 a mask of the dirty +16 bits that need SetPending_Predicated
 //   +48/+56 the ring's write pointer and end (pre-increment stores)
 //
 // A bit numbered from the top of a mask names the first register of a block,
 // the next bit the next register, and so on (SetPending_RenderStates,
-// sub_8222CB90).
+// D3D_EmitRegisterWords).
 #include "d3d/frontend/native_d3d.h"
 #include "gpu/core/draw_state.h"
 #include "guest/guest_address.h"
@@ -66,11 +66,11 @@
 
 // Guest functions the front end calls, as the Direct3D it replaces does.
 extern "C" {
-REX_FUNC(sub_82210AB0);  // KickOff: more ring space
+REX_FUNC(D3D_CDevice_KickOff);  // KickOff: more ring space
 REX_FUNC(sub_82265B90);  // XMemAlloc
-REX_FUNC(sub_82278528);  // CDevice::SetFence
-void __imp__sub_822052C8(PPCContext& __restrict, uint8_t*);  // InsertCallback, the original
-void __imp__sub_8228A748(PPCContext& __restrict, uint8_t*);  // SynchronizeToPresentationInterval
+REX_FUNC(D3D_CDevice_SetFence);
+void __imp__D3D_InsertCallback(PPCContext& __restrict, uint8_t*);  // InsertCallback, the original
+void __imp__D3D_SynchronizeToPresentationInterval(PPCContext& __restrict, uint8_t*);  // SynchronizeToPresentationInterval
 }
 
 namespace renut::native_d3d {
@@ -143,7 +143,7 @@ inline std::array<std::atomic<uint64_t>, renut::d3d::kFunctionCount> g_foreign{}
 inline std::atomic<uint32_t> g_foreign_device{0};
 inline std::atomic<uint64_t> g_foreign_clip{0}, g_foreign_doorbells{0};
 constexpr const char* kFunctionNames[] = {
-#define X(symbol, name) #name,
+#define X(name) #name,
 #include "d3d/hooks/functions.h"
 #undef X
 };
@@ -344,14 +344,14 @@ struct Device {
   Builder out;
 };
 
-// SetPending_RenderStates (sub_8222CB90): bit i from the top -> register
+// SetPending_RenderStates (D3D_EmitRegisterWords): bit i from the top -> register
 // first + i, value shadow[i].
 void RenderStates(Device& d, uint64_t mask, uint32_t first, uint32_t shadow);
 
 // The surfaces behind the target registers just sent. `mask` is the 0x2000
 // block's (register 0x2000 + i at bit 63 - i); RB_COLOR_INFO, RB_DEPTH_INFO
 // and RB_COLOR1..3_INFO are the bound objects' +28 (SetRenderTarget,
-// SetDepthStencilSurface, sub_8227AB68 / sub_8227AF40), which keep the
+// SetDepthStencilSurface, D3DDevice_SetRenderTarget / D3DDevice_SetDepthStencilSurface), which keep the
 // objects at +12440..+12452 and +12456. Every SetRenderTarget marks its
 // register, so each change of object comes through here.
 // Whether `address` lies in committed guest memory. The device keeps object
@@ -363,10 +363,10 @@ constexpr bool GuestCommitted(uint32_t) { return true; }
 
 void Surfaces(Device& d, uint64_t mask);
 
-// SetPending_AluConstants (sub_8222D0E8): four constants (16 registers) a bit.
+// SetPending_AluConstants (D3D_EmitConstantVectors): four constants (16 registers) a bit.
 void AluConstants(Device& d, uint64_t mask, uint32_t first, uint32_t shadow);
 
-// SetPending_FetchConstants (sub_8222AB88): six registers a slot from +1152.
+// SetPending_FetchConstants (D3D_EmitConstantBlocks): six registers a slot from +1152.
 // (It then invalidates the texture cache, registers 0x5000-0x5002: nothing
 // to do on the host.)
 void Streams(Device& d, uint32_t slots);
@@ -374,7 +374,7 @@ void FetchConstants(Device& d, uint64_t mask);
 
 // The vertex buffers behind the vertex fetch constants just sent: stream s
 // is constant 95 - s (fetch slot (95 - s) / 3), set by SetStreamSource from
-// the object it keeps at +12460 + 4s (sub_8222A408). Its range is the
+// the object it keeps at +12460 + 4s (D3DDevice_SetStreamSource). Its range is the
 // buffer's own (XGSetVertexBufferHeader: +24 the address | 3, +28 the size in
 // bytes | endian), which the GPU backend keeps as one buffer.
 void Streams(Device& d, uint32_t slots);
@@ -384,7 +384,7 @@ void Streams(Device& d, uint32_t slots);
 // when it changes.
 void Indices(Device& d, uint32_t ib);
 
-// SetPending_ClipPlanes (sub_8220E2B0): register 0x2007 again, a coherency
+// SetPending_ClipPlanes (D3D_EmitClipPlanes): register 0x2007 again, a coherency
 // wait (host: nothing), then four registers a plane from 0x2388.
 void ClipPlanes(Device& d, uint64_t mask);
 
@@ -428,7 +428,7 @@ void NoteShaderObject(const uint8_t* base, uint32_t shader, bool pixel);
 void Flush(Device& d, const uint64_t (&masks)[5]);
 
 // The render-state part of the flush alone, as D3D_ClearF and Resolve do it
-// before their own packets (sub_82223560, sub_8222D6C8): only the bits sent
+// before their own packets (D3D_ClearF, D3DDevice_Resolve): only the bits sent
 // are cleared.
 void FlushRenderStates(Device& d);
 
@@ -467,7 +467,7 @@ bool DrawIndexedVertices(PPCContext& ctx, uint8_t* base);
 
 // D3DDevice_DrawVertices(device, primitive, start vertex, count)
 // D3DDevice_DrawIndexedTessellatedVertices(device, primitive, base vertex,
-// start index, count) (sub_82230838): the water. It first sets the
+// start index, count) (D3DDevice_DrawIndexedTessellatedVertices): the water. It first sets the
 // tessellation registers in the shadow - 0x2284 (low bits 1), 0x2289-0x228F
 // from Direct3D's tables, for the adaptive mode (0x2285 & 3 == 2) by patch
 // type, otherwise by primitive and index size - and marks them, then flushes
@@ -485,13 +485,13 @@ bool DrawVertices(PPCContext& ctx, uint8_t* base);
 bool BeginVertices(PPCContext& ctx, uint8_t* base);
 
 // D3DDevice_BeginIndexedVertices(device, primitive, base vertex, vertex count,
-// index count, index format, stride, &indices, &vertices) (sub_82656208), in
+// index count, index format, stride, &indices, &vertices) (D3DDevice_BeginIndexedVertices), in
 // native mode: the flush, then both buffers from the scratch instead of the
 // ring, the vertices on vertex fetch constant 95 and the indices fetched by
 // DMA, and the fields EndIndexedVertices and the next draw use.
 bool BeginIndexedVertices(PPCContext& ctx, uint8_t* base);
 
-// D3D_ClearF(device, flags, rect, colour, z, stencil) (sub_82223560), in
+// D3D_ClearF(device, flags, rect, colour, z, stencil) (0x82223560), in
 // native mode: the clear as a record. Flags: bits 0-3 render targets 0-3,
 // 0x10 depth, 0x20 stencil (0x40/0x80 hierarchical stencil: no host
 // counterpart); without a depth surface the depth bits go. The rectangle is
@@ -503,14 +503,14 @@ bool ClearNative(PPCContext& ctx, uint8_t* base);
 
 // D3DDevice_Resolve(device, flags, source rect, destination texture,
 // destination point, level, slice or face, clear colour, clear z, clear
-// stencil, parameters) (sub_8222D6C8), in native mode: the copy registers it
+// stencil, parameters) (D3DDevice_Resolve), in native mode: the copy registers it
 // works out (RB_COPY_CONTROL, _DEST_BASE/_PITCH/_INFO, _SURFACE_SLICE and the
 // clear values, through its own helpers) and the rectangle, as a record; the
 // copy draw it would write is never made. Transliterated up to where it
 // stores those registers; the rest of the device bits it leaves are set
 // again here.
 extern "C" {
-REX_FUNC(sub_82207680);  // D3D_FindSurfaceWithinTexture
+REX_FUNC(D3D_GetSubresourceLayout);  // D3D_FindSurfaceWithinTexture
 REX_FUNC(sub_821FA520);  // D3D_SetTileAndDepthClear
 REX_FUNC(sub_82290DE0);  // SetColorClear
 }
@@ -531,7 +531,7 @@ void EndCommandBuffer(PPCContext& ctx, uint8_t* base);
 // +24..+56), then the buffer. Direct3D then marks dirty what the buffer sets.
 void RunCommandBuffer(PPCContext& ctx, uint8_t* base);
 
-// SetSurfaceClip (sub_82223270, under SetScissorRect and others): the
+// SetSurfaceClip (D3D_SetSurfaceClip, under SetScissorRect and others): the
 // window scissor, written straight into the ring (0x2080-0x2082), never
 // kept in the device.
 void SetSurfaceClip(PPCContext& ctx, uint8_t* base);
@@ -545,12 +545,12 @@ void Swap(PPCContext& ctx);
 // Native sync: what the GPU writes back for the CPU, recorded where Direct3D
 // asks for it, so the GPU backend need not walk the game's segments.
 
-// Callbacks. What InsertCallback (sub_822052C8) writes is a pure function of its arguments - it changes
+// Callbacks. What InsertCallback (D3D_InsertCallback) writes is a pure function of its arguments - it changes
 // nothing in the device - so the lists carry one record that makes the GPU backend call the function
 // (kOpCallback): no scratch register writes and no interrupt. Flags: bit 1 the callback itself, bit 2 the
 // reset of the callback address (both set when neither is), bits 24-29 the CPUs (4 when none).
 
-// D3D::CDevice::SetFence(device, ring) (sub_82278528): the fence is recorded for the backend to
+// D3D::CDevice::SetFence(device, ring) (D3D_CDevice_SetFence): the fence is recorded for the backend to
 // complete (kOpFence: the ring position to the writeback block's +4, the fence to +0) and the tag
 // moves on by 2; the original's ten packet words are not written. False (the original runs) for a
 // device recording a command buffer, one with no completion word, and before the first act.
@@ -573,24 +573,24 @@ bool CreateInvalidateBuffer(PPCContext& ctx, uint8_t* base);
 bool MarkAsOutOfMemory(PPCContext& ctx, uint8_t* base);
 bool GrowIndirectList(PPCContext& ctx, uint8_t* base, uint32_t cursor, uint32_t entries);
 bool BeginRingManual(PPCContext& ctx, uint8_t* base);
-// CDevice::KickOff (sub_82210AB0) and KickOffSegment (sub_822106C8): publish the list, issue
+// CDevice::KickOff (D3D_CDevice_KickOff) and KickOffSegment (D3D_CDevice_KickOffSegment): publish the list, issue
 // the fence and point the device's ring at a scratch block nothing reads. KickOff returns the ring.
 bool KickOff(PPCContext& ctx, uint8_t* base);
 
 
-// D3D::CDevice::AddCallsToPrimaryBuffer(device, calls, count) (sub_82210408):
+// D3D::CDevice::AddCallsToPrimaryBuffer(device, calls, count) (D3D_CDevice_AddCallsToPrimaryBuffer):
 // the doorbell. Each call is (size, address), an INDIRECT_BUFFER in the primary
 // ring; everything recorded so far is published as a list that carries what the
 // GPU would have written back, and the worker is woken to run it. The ring is
 // not written: the original is skipped for the device that draws and swaps.
 bool AddCallsToPrimaryBuffer(PPCContext& ctx, uint8_t*);
 
-// D3D InsertCallback(device, ring, flags, function, context) (sub_822052C8):
+// D3D InsertCallback(device, ring, flags, function, context) (D3D_InsertCallback):
 // scratch register writes naming the callback, waits for the CPU and the
 // interrupt that runs it; the list carries their effects.
 bool InsertCallback(PPCContext& ctx, uint8_t* base);
 
-// D3D SynchronizeToPresentationInterval(device, immediate) (sub_8228A748):
+// D3D SynchronizeToPresentationInterval(device, immediate) (D3D_SynchronizeToPresentationInterval):
 // the swap paced to the vertical blank. Unless immediate it sets scratch
 // register 1 (written back to +10900's block at +4), has the GPU wait for
 // that, queues the swap callback (InsertCallback, recorded by its own hook)
@@ -605,7 +605,7 @@ bool InsertCallback(PPCContext& ctx, uint8_t* base);
 // the very next swap waits for the vblank again.
 bool SynchronizeToPresentationInterval(PPCContext& ctx, uint8_t* base);
 
-// The watchdog, in D3D_CBlocker_Check (sub_8264DCD0), which every Direct3D
+// The watchdog, in D3D_CBlocker_Check (0x8264DCD0), which every Direct3D
 // wait calls in its loop: the blocker's device is at +0.
 void CheckWait(PPCContext& ctx, uint8_t* base);
 

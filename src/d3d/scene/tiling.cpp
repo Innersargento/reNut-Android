@@ -12,27 +12,27 @@
 #include "d3d/device/internal.h"
 
 extern "C" {
-REX_FUNC(sub_82210AB0);  // CDevice::KickOff
-REX_FUNC(sub_82222EA0);  // D3DDevice_SetViewport
-REX_FUNC(sub_82223178);  // D3DDevice_SetScissorRect
-REX_FUNC(sub_82223270);  // D3D::SetSurfaceClip
-REX_FUNC(sub_822811A0);  // D3DDevice_ClearF
-REX_FUNC(sub_8222AA18);  // D3DDevice_SetPredication
-REX_FUNC(sub_822899D0);  // D3DDevice_SetRenderState_HiZWriteEnable
-REX_FUNC(sub_8222D6C8);  // D3DDevice_Resolve
-REX_FUNC(sub_826572C8);  // CDevice::QueueIndirectBuffers
-REX_FUNC(sub_82210138);  // D3D::EndTilingLists
-void sub_82222F20(PPCContext& __restrict, uint8_t*);  // the viewport from floats
-void sub_8220F610(PPCContext& __restrict, uint8_t*);
-void sub_82287D38(PPCContext& __restrict, uint8_t*);
-void sub_8222D0E8(PPCContext& __restrict, uint8_t*);
+REX_FUNC(D3D_CDevice_KickOff);
+REX_FUNC(D3DDevice_SetViewport);
+REX_FUNC(D3DDevice_SetScissorRect);
+REX_FUNC(D3D_SetSurfaceClip);
+REX_FUNC(D3DDevice_ClearF);
+REX_FUNC(D3DDevice_SetPredication);
+REX_FUNC(D3DDevice_SetRenderState_HiZWriteEnable);
+REX_FUNC(D3DDevice_Resolve);
+REX_FUNC(D3D_CDevice_QueueIndirectBuffers);
+REX_FUNC(D3D_EndTilingLists);
+void D3D_SetViewport(PPCContext& __restrict, uint8_t*);  // the viewport from floats
+void D3D_StartTilingLists(PPCContext& __restrict, uint8_t*);
+void D3D_ResetAllState(PPCContext& __restrict, uint8_t*);
+void D3D_EmitConstantVectors(PPCContext& __restrict, uint8_t*);
 void sub_8222BF10(PPCContext& __restrict, uint8_t*);
-void sub_8226AAB8(PPCContext& __restrict, uint8_t*);
-void sub_8222CB90(PPCContext& __restrict, uint8_t*);
-void sub_8222AB88(PPCContext& __restrict, uint8_t*);
-void sub_8220E2B0(PPCContext& __restrict, uint8_t*);
-void sub_82657A20(PPCContext& __restrict, uint8_t*);
-void sub_82657978(PPCContext& __restrict, uint8_t*);
+void D3D_EmitSurfaceState(PPCContext& __restrict, uint8_t*);
+void D3D_EmitRegisterWords(PPCContext& __restrict, uint8_t*);
+void D3D_EmitConstantBlocks(PPCContext& __restrict, uint8_t*);
+void D3D_EmitClipPlanes(PPCContext& __restrict, uint8_t*);
+void D3D_GrowIndirectList1(PPCContext& __restrict, uint8_t*);
+void D3D_StampFences(PPCContext& __restrict, uint8_t*);
 }
 
 namespace renut::d3d::port {
@@ -41,7 +41,7 @@ namespace {
 constexpr u32 kViewportDefault = 0x820018DC, kScissorDefault = 0x82001190;
 constexpr u32 kOutOfMemoryHresult = 0x8007000E;
 
-u32 Kick(const GuestFrame& f, u32 dev) { return f.Call(sub_82210AB0, {dev}); }
+u32 Kick(const GuestFrame& f, u32 dev) { return f.Call(D3D_CDevice_KickOff, {dev}); }
 
 // A call with a float in f1 and the stack arguments the callers keep at +0x5C and +0x64.
 u32 CallWithFloat(const GuestFrame& f, GuestFn function, std::array<u32, 8> args, float value) {
@@ -87,7 +87,7 @@ void RestoreViewport(const GuestFrame& f, u32 dev, u32 saved) {
   call.f5.f64 = std::bit_cast<float>(f.Get(saved + 16));
   call.f6.f64 = std::bit_cast<float>(f.Get(saved + 20));
   call.r10.u32 = f.Get(saved + 24);
-  sub_82222F20(call, f.base);
+  D3D_SetViewport(call, f.base);
 }
 
 // --- BeginTiling ----------------------------------------------------------------
@@ -140,11 +140,11 @@ bool BeginTiling(PPCContext& ctx, uint8_t* base) {
     std::memcpy(f.G(f.sp + 0x70), f.G(dev + 0x3168), 0x1C);
     for (u32 i = 0; i < 4; ++i)
       f.Put(f.sp + 0x60 + 4 * i, d.W(0x3184 + 4 * i));
-    f.Call(sub_82222EA0, {dev, kViewportDefault});
-    f.Call(sub_82223178, {dev, kScissorDefault});
-    CallWithFloat(f, sub_822811A0, {dev, 0x3F, f.sp + 0x50, color, 0, 0}, clear_depth);
+    f.Call(D3DDevice_SetViewport, {dev, kViewportDefault});
+    f.Call(D3DDevice_SetScissorRect, {dev, kScissorDefault});
+    CallWithFloat(f, D3DDevice_ClearF, {dev, 0x3F, f.sp + 0x50, color, 0, 0}, clear_depth);
     RestoreViewport(f, dev, f.sp + 0x70);
-    f.Call(sub_82223178, {dev, f.sp + 0x60});
+    f.Call(D3DDevice_SetScissorRect, {dev, f.sp + 0x60});
   }
 
   if (color) {
@@ -170,12 +170,12 @@ bool BeginTiling(PPCContext& ctx, uint8_t* base) {
   d.SetW(0x2AB4, 0);
   d.SetW(0x2AB8, 0);
   SetTiledBit(d, tiled);
-  f.Call(sub_8220F610, {dev});
+  f.Call(D3D_StartTilingLists, {dev});
 
   // (The original also writes a packet into the ring and reserves room for the per-tile
   // packets; the ring is a stub nothing reads.)
-  f.Call(sub_82222EA0, {dev, kViewportDefault});
-  f.Call(sub_82287D38, {dev, 1});
+  f.Call(D3DDevice_SetViewport, {dev, kViewportDefault});
+  f.Call(D3D_ResetAllState, {dev, 1});
   return true;
 }
 
@@ -207,28 +207,28 @@ bool EndTiling(PPCContext& ctx, uint8_t* base) {
         f.Put(rect + 8, (f.Get(rect + 8) + 7) & ~7u);
       if (f.Get(rect + 12) == ((format >> 3) & 0x7FFF) + 1)
         f.Put(rect + 12, (f.Get(rect + 12) + 7) & ~7u);
-      f.Call(sub_8222AA18, {dev, 3u << (2 * i)});
-      f.Call(sub_822899D0, {dev, ((~u32(d.B(0x2ABF))) >> 4) & 2});
+      f.Call(D3DDevice_SetPredication, {dev, 3u << (2 * i)});
+      f.Call(D3DDevice_SetRenderState_HiZWriteEnable, {dev, ((~u32(d.B(0x2ABF))) >> 4) & 2});
       const bool last = !(i < d.W(0x31CC) - 1);
       if (!last) {
         f.Put(f.sp + 0x64, 0);
         f.Put(f.sp + 0x5C, d.W(0x33A4));
-        CallWithFloat(f, sub_8222D6C8, {dev, 0x300, rect, texture, tile, 0, 0, dev + 0x3390},
+        CallWithFloat(f, D3DDevice_Resolve, {dev, 0x300, rect, texture, tile, 0, 0, dev + 0x3390},
                       d.F(0x33A0));
       } else {
         f.Put(f.sp + 0x64, 0);
         f.Put(f.sp + 0x5C, 0);
-        CallWithFloat(f, sub_8222D6C8, {dev, 0x300, rect, texture, tile, 0, 0, color}, default_depth);
+        CallWithFloat(f, D3DDevice_Resolve, {dev, 0x300, rect, texture, tile, 0, 0, color}, default_depth);
       }
     }
   }
-  f.Call(sub_8222AA18, {dev, 0});
-  f.Call(sub_822899D0, {dev, 2});
+  f.Call(D3DDevice_SetPredication, {dev, 0});
+  f.Call(D3DDevice_SetRenderState_HiZWriteEnable, {dev, 2});
 
   if (d.W(0x31CC) != 1) {
     // Around the WorkerDpc callback.
-    f.Call(sub_8222AA18, {dev, 0x80000000u});
-    f.Call(sub_8222AA18, {dev, 0});
+    f.Call(D3DDevice_SetPredication, {dev, 0x80000000u});
+    f.Call(D3DDevice_SetPredication, {dev, 0});
   }
   Kick(f, dev);
 
@@ -243,12 +243,12 @@ bool EndTiling(PPCContext& ctx, uint8_t* base) {
   d.SetW(0x2AB8, 0);
   SetTiledBit(d, tiled);
 
-  // sub_82210138: the pass is over and its fence goes out, unless the device's command memory
+  // D3D_EndTilingLists: the pass is over and its fence goes out, unless the device's command memory
   // ran out (EndCommandBuffer marks a device so until the next Begin).
-  const bool failed = f.Call(sub_82210138, {dev, d.W(0x31CC), 0}) != 0;
-  f.Call(sub_82222EA0, {dev, kViewportDefault});
+  const bool failed = f.Call(D3D_EndTilingLists, {dev, d.W(0x31CC), 0}) != 0;
+  f.Call(D3DDevice_SetViewport, {dev, kViewportDefault});
   if (failed) {
-    f.Call(sub_82287D38, {dev, 0});
+    f.Call(D3D_ResetAllState, {dev, 0});
     ctx.r3.u64 = kOutOfMemoryHresult;
   } else {
     ctx.r3.u64 = 0;

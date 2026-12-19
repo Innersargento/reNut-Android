@@ -18,27 +18,27 @@
 #include "platform/guest.h"
 
 extern "C" {
-REX_FUNC(sub_82210AB0);  // CDevice::KickOff
-REX_FUNC(sub_8222D240);  // CDevice::BeginRingAlloc
-REX_FUNC(sub_8222D610);  // CDevice::BlockOnSecondaryPosition
-REX_FUNC(sub_822873E8);  // CDevice::StartNewSegment
-REX_FUNC(sub_82223270);  // D3D::SetSurfaceClip
-REX_FUNC(sub_8220F408);  // list terminate
-REX_FUNC(sub_8220F450);  // list link
-REX_FUNC(sub_822105F0);  // queue an indirect range
-REX_FUNC(sub_82210408);  // CDevice::AddCommandsToPrimaryBuffer
-REX_FUNC(sub_822108B8);  // CDevice::CreateInvalidateBuffer
-REX_FUNC(sub_822052C8);  // D3D::InsertCallback
-REX_FUNC(sub_82278528);  // CDevice::SetFence
-REX_FUNC(sub_821F7C18);  // room in the ring
+REX_FUNC(D3D_CDevice_KickOff);
+REX_FUNC(D3D_CDevice_BeginRingAlloc);
+REX_FUNC(D3D_CDevice_BlockOnSecondaryPosition);
+REX_FUNC(D3D_CDevice_StartNewSegment);
+REX_FUNC(D3D_SetSurfaceClip);
+REX_FUNC(D3D_CList_Terminate);  // list terminate
+REX_FUNC(D3D_CList_Link);  // list link
+REX_FUNC(D3D_QueueIndirectRange);  // queue an indirect range
+REX_FUNC(D3D_CDevice_AddCallsToPrimaryBuffer);  // CDevice::AddCommandsToPrimaryBuffer
+REX_FUNC(D3D_CDevice_CreateInvalidateBuffer);
+REX_FUNC(D3D_InsertCallback);
+REX_FUNC(D3D_CDevice_SetFence);
+REX_FUNC(D3D_ReserveRing);  // room in the ring
 
-REX_FUNC(sub_8228F558);  // CDevice::BlockOnFence
-REX_FUNC(sub_8227AF40);  // D3DDevice_SetDepthStencilSurface
-REX_FUNC(sub_8227AB68);  // D3DDevice_SetRenderTarget
-REX_FUNC(sub_82208720);  // D3DResource_Release
-REX_FUNC(sub_8222F410);  // D3DDevice_SetTexture
-REX_FUNC(sub_82658988);  // D3DDevice_SetScreenExtentQueryMode
-REX_FUNC(sub_82220B20);  // D3DDevice_SetShaderGPRAllocation
+REX_FUNC(D3D_CDevice_BlockOnFence);
+REX_FUNC(D3DDevice_SetDepthStencilSurface);
+REX_FUNC(D3DDevice_SetRenderTarget);
+REX_FUNC(D3DResource_Release);
+REX_FUNC(D3DDevice_SetTexture);
+REX_FUNC(D3DDevice_SetScreenExtentQueryMode);
+REX_FUNC(D3DDevice_SetShaderGPRAllocation);
 void sub_822399D8(PPCContext& __restrict, uint8_t*);  // the game's XMemFree
 void __imp__KeGetCurrentProcessType(PPCContext& __restrict, uint8_t*);  // the device type
 void sub_82660E00(PPCContext& __restrict, uint8_t*);  // the device's trace flush
@@ -51,7 +51,7 @@ namespace {
 // A tile list is { u32 head; u32* link; u32* cursor; u32 end; CDevice* device; }.
 constexpr u32 kListHead = 0, kListLink = 4, kListCursor = 8, kListEnd = 0xC, kListDevice = 0x10;
 
-// sub_8220F610(device): a kick, then the tiling and indirect lists start afresh. The tile lists
+// D3D_StartTilingLists(device): a kick, then the tiling and indirect lists start afresh. The tile lists
 // are what the GPU replays per tile, which the host does not, so they hold nothing here: each
 // is an empty list whose cursor sits in the ring's scratch block, where anything the recompiled
 // code still puts in it goes nowhere. What stays is the device's record of the pass (the ring it
@@ -61,7 +61,7 @@ bool StartTilingLists(PPCContext& ctx, uint8_t* base) {
   Device d = DeviceAt(base, ctx.r3.u32);
   if (!d)
     return false;
-  f.Call(sub_82210AB0, {d.va});
+  f.Call(D3D_CDevice_KickOff, {d.va});
   d.SetW(0x3460, d.W(0x30));
   d.SetW(0x3464, d.W(0x34));
   d.SetW(0x3468, d.W(0x3A50));
@@ -84,9 +84,9 @@ bool StartTilingLists(PPCContext& ctx, uint8_t* base) {
 
 
 
-// (sub_82657978, StampFences, is a no-op in the front end: the native Run stamps nothing.)
+// (D3D_StampFences is a no-op in the front end: the native Run stamps nothing.)
 
-// sub_8229A260(device, format): the packet that tells the display the front buffer's
+// D3D_FrontBufferFormatPacket(device, format): the packet that tells the display the front buffer's
 // format. The ring is a stub (nothing reads it), so no packet is written.
 bool FrontBufferFormatPacket(PPCContext&, uint8_t*) { return true; }
 
@@ -100,14 +100,14 @@ bool ResetAllState(PPCContext& ctx, uint8_t* base) {
     return false;
   const auto sext15 = [](u32 value) { return u32(i32(value << 17) >> 17); };
   const u32 top_left = d.W(0x28C4), bottom_right = d.W(0x28C8);
-  f.Call(sub_82223270, {d.va, sext15(top_left), sext15(top_left >> 16), sext15(bottom_right),
+  f.Call(D3D_SetSurfaceClip, {d.va, sext15(top_left), sext15(top_left >> 16), sext15(bottom_right),
                         sext15(bottom_right >> 16)});
   for (u32 word = 0; word < 5; ++word)
     d.SetPending(word, ~u64(0));
   return true;
 }
 
-// sub_82658818(device, one-pass, count, extent_x): a command buffer recorded tiled (the caller passes
+// D3D_SetupTileExtent(device, one-pass, count, extent_x): a command buffer recorded tiled (the caller passes
 // the tiles' X extent in r6, as the original reads it; only the width is used). The original sizes the
 // console's tile grid by the surface's multisampling: the tile and band widths, each tile's index
 // (0x3338...), the extent aligned to the tile (0x3374, also the surface-info pitch field) and to the
@@ -143,7 +143,7 @@ bool SetupTileExtent(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-// sub_82654FD8(device): BeginExport's settle. The original writes the export registers into
+// D3D_ExportBegin(device): BeginExport's settle. The original writes the export registers into
 // the ring; here only the dirty bits those registers leave remain. Skipped while the
 // executable's debug word at 0x82FAD204 is set.
 bool ExportBegin(PPCContext& ctx, uint8_t* base) {
@@ -157,7 +157,7 @@ bool ExportBegin(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-// sub_82655130(device): EndExport's settle: every state group the export registers touch marked
+// D3D_ExportEnd(device): EndExport's settle: every state group the export registers touch marked
 // dirty and the window clip set again. (The original also writes the registers back to the
 // executable's defaults into the ring.)
 bool ExportEnd(PPCContext& ctx, uint8_t* base) {
@@ -173,16 +173,16 @@ bool ExportEnd(PPCContext& ctx, uint8_t* base) {
   d.SetQ(0x20, d.Q(0x20) | 0x80000 | Bit(35));
   const auto sext15 = [](u32 value) { return u32(i32(value << 17) >> 17); };
   const u32 top_left = d.W(0x28C4), bottom_right = d.W(0x28C8);
-  f.Call(sub_82223270, {d.va, sext15(top_left), sext15(top_left >> 16), sext15(bottom_right),
+  f.Call(D3D_SetSurfaceClip, {d.va, sext15(top_left), sext15(top_left >> 16), sext15(bottom_right),
                         sext15(bottom_right >> 16)});
   return true;
 }
 
-// sub_82661AF0(allocator, first, end, set): marked tiles [first, end) used or free in the EDRAM
+// D3D_MarkEdramBits(allocator, first, end, set): marked tiles [first, end) used or free in the EDRAM
 // allocator's bitmap. Nothing keeps that bitmap any more (see AllocateEdramMemory).
 bool MarkEdramBits(PPCContext&, uint8_t*) { return true; }
 
-// sub_82210138(device, ?, callback type): the end of a tiled pass. The original hands the pass's
+// D3D_EndTilingLists(device, ?, callback type): the end of a tiled pass. The original hands the pass's
 // lists (the tile list, the indirect ranges and the fence) to the GPU through the primary buffer,
 // behind an InsertCallback that tells the CPU; the host resolves each tile as it goes, so what is
 // left is the pass being over and its fence. A device that ran out of memory gets its ring back
@@ -206,7 +206,7 @@ bool EndTilingLists(PPCContext& ctx, uint8_t* base) {
     ctx.r3.u64 = 1;
     return true;
   }
-  f.Call(sub_82278528, {d.va, d.W(0x30)});
+  f.Call(D3D_CDevice_SetFence, {d.va, d.W(0x30)});
   ctx.r3.u64 = 0;
   return true;
 }
@@ -217,11 +217,11 @@ bool EndTilingLists(PPCContext& ctx, uint8_t* base) {
 // is a stub nothing reads (the front end flushes from the device's shadow), so they write nothing:
 // the shadow is already up to date and the caller clears the dirty bits.
 
-// sub_8222CB90 / sub_8222D0E8 / sub_8220E2B0 / sub_8222AB88(device, mask, ...): single words,
+// D3D_EmitRegisterWords / D3D_EmitConstantVectors / D3D_EmitClipPlanes / D3D_EmitConstantBlocks(device, mask, ...): single words,
 // constant vectors, clip planes and ALU constant blocks.
 bool EmitNothing(PPCContext&, uint8_t*) { return true; }
 
-// sub_8226AAB8(device, mask, hi control): the depth/stencil and render-target state the mask
+// D3D_EmitSurfaceState(device, mask, hi control): the depth/stencil and render-target state the mask
 // names. Returns the mask less what it would have written: the depth/stencil control, the
 // surface info and the color mask, whose bits the caller then clears.
 bool EmitSurfaceState(PPCContext& ctx, uint8_t* base) {
@@ -237,9 +237,9 @@ bool EmitSurfaceState(PPCContext& ctx, uint8_t* base) {
 
 // --- Device set-up and tear-down helpers ---------------------------------------
 
-// (sub_82659E18, FreeSideBuffers, stays the original: it only frees the game's side buffers.)
+// (D3D_FreeSideBuffers stays the original: it only frees the game's side buffers.)
 
-// sub_82663208(device): the register shadow back to its power-on values. (The original also
+// D3D_ResetDeviceRegisters(device): the register shadow back to its power-on values. (The original also
 // writes the same into the GPU's registers through the ring.)
 bool ResetDeviceRegisters(PPCContext& ctx, uint8_t* base) {
   Device d = DeviceAt(base, ctx.r3.u32);
@@ -293,11 +293,11 @@ bool InitializeApiState(PPCContext& ctx, uint8_t* base) {
       d.SetW(0x3B8 + 4 * state, f.Get(entry));
       f.CallAddress(d.W(0x1D4 + 4 * state), {d.va, sampler, f.Get(entry + 8)});
     }
-    f.CallWide(sub_8222F410, {d.va, sampler, 0, Bit(63) >> (sampler + 0x20)});
+    f.CallWide(D3DDevice_SetTexture, {d.va, sampler, 0, Bit(63) >> (sampler + 0x20)});
   }
   d.SetW(0x2FA0, 5);
   d.SetW(0x2FA4, 1);
-  f.Call(sub_82658988, {d.va, 2});
+  f.Call(D3DDevice_SetScreenExtentQueryMode, {d.va, 2});
   d.SetW(0x3090, 2);
   d.SetW(0x2FD8, 0x002A23B9u);
   d.SetH(0x2FD4, 0);
@@ -325,11 +325,11 @@ bool InitializeApiState(PPCContext& ctx, uint8_t* base) {
   const u8 flags = u8((tiled ? 1 : 0) | (mode & 0xFE));
   d.SetB(0x2ABC, flags);
   if (!(flags & 0x80))
-    f.Call(sub_82220B20, {d.va, 0, 0, 0});
+    f.Call(D3DDevice_SetShaderGPRAllocation, {d.va, 0, 0, 0});
   return true;
 }
 
-// sub_82207680(texture, slice, level, &row pitch, &slice bytes, &level bytes, &tail offset,
+// D3D_GetSubresourceLayout(texture, slice, level, &row pitch, &slice bytes, &level bytes, &tail offset,
 // &width, [stack: &height, &depth, &address]): the layout of one subresource, computed by the
 // resource port (resource.cpp), which the lock calls use as well.
 bool GetSubresourceLayout(PPCContext& ctx, uint8_t* base) {
@@ -351,7 +351,7 @@ bool GetSubresourceLayout(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-// sub_821EF4E8(device, ...): the debug notification the title's tooling gets for a presented
+// D3D_NotifyPresented(device, ...): the debug notification the title's tooling gets for a presented
 // frame. Nothing happens unless the executable's debug flag (0x82FA390C) is set, which is
 // the only case left to the recompiled original.
 bool NotifyPresented(PPCContext& ctx, uint8_t* base) {
@@ -360,7 +360,7 @@ bool NotifyPresented(PPCContext& ctx, uint8_t* base) {
 }
 
 
-// sub_821ED560(device, changes, scan format, front buffer, format, width, height, scaler
+// D3D_SwapNotify(device, changes, scan format, front buffer, format, width, height, scaler
 // [stack: extra]): what Swap leaves for the title's frame hook: the arguments of the swap
 // are kept in the device (+0x54B0...), the kernel told when the display mode changed, and
 // the frame's callback put in the ring. The branch that asks the display driver for a
@@ -391,7 +391,7 @@ bool SwapNotify(PPCContext& ctx, uint8_t* base) {
   if (const u32 owner = f.Get(f.Get(0x8200095C)))
     f.CallAddress(f.Get(owner + 0x18), {0x5C, f.sp + 0x50});
   context = f.Get(f.sp + 0x68);
-  f.Call(sub_822052C8, {d.va, d.W(0x30), 0, 0x8265C418, context});
+  f.Call(D3D_InsertCallback, {d.va, d.W(0x30), 0, 0x8265C418, context});
   return true;
 }
 

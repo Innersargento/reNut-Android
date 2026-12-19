@@ -38,22 +38,22 @@
 
 // The recompiled originals UnsetAll hands the shaders to.
 extern "C" {
-REX_FUNC(sub_82223270);  // D3D_SetSurfaceClip
-REX_FUNC(sub_82210AB0);  // D3D_CDevice_KickOff
+REX_FUNC(D3D_SetSurfaceClip);
+REX_FUNC(D3D_CDevice_KickOff);
 void __imp__MmAllocatePhysicalMemoryEx(PPCContext& __restrict, uint8_t*);
 void __imp__MmFreePhysicalMemory(PPCContext& __restrict, uint8_t*);
 void sub_822399D8(PPCContext& __restrict, uint8_t*);  // the game's XMemFree
 void sub_82265B90(PPCContext& __restrict, uint8_t*);  // the game's XMemAlloc
 void sub_822402A8(PPCContext& __restrict, uint8_t*);  // the calling thread's id
 void __imp__KeGetCurrentProcessType(PPCContext& __restrict, uint8_t*);  // the device type
-void sub_82657160(PPCContext& __restrict, uint8_t*);
-void sub_82663208(PPCContext& __restrict, uint8_t*);
-void sub_826597C8(PPCContext& __restrict, uint8_t*);  // D3D::InitializeApiState
-void sub_822873E8(PPCContext& __restrict, uint8_t*);  // CDevice::StartNewSegment
-void sub_8222CC50(PPCContext& __restrict, uint8_t*);  // D3DDevice_BeginVertices
-REX_FUNC(sub_822084F0);  // D3D_DestroyResource (D3DResource_Destroy)
-void __imp__sub_8222A0A8(PPCContext& __restrict, uint8_t*);  // D3DDevice_SetVertexShader
-void __imp__sub_82226730(PPCContext& __restrict, uint8_t*);  // D3DDevice_SetPixelShader
+void D3D_CDevice_MarkAsOutOfMemory(PPCContext& __restrict, uint8_t*);
+void D3D_ResetDeviceRegisters(PPCContext& __restrict, uint8_t*);
+void D3D_InitializeApiState(PPCContext& __restrict, uint8_t*);
+void D3D_CDevice_StartNewSegment(PPCContext& __restrict, uint8_t*);
+void D3DDevice_BeginVertices(PPCContext& __restrict, uint8_t*);
+REX_FUNC(D3D_DestroyResource);  // D3DResource_Destroy
+void __imp__D3DDevice_SetVertexShader(PPCContext& __restrict, uint8_t*);
+void __imp__D3DDevice_SetPixelShader(PPCContext& __restrict, uint8_t*);
 }
 
 namespace renut::d3d::port {
@@ -88,7 +88,7 @@ void RunSurfaceClip(Device device, i32 x1, i32 y1, i32 x2, i32 y2) {
   call.r5.u32 = u32(y1);
   call.r6.u32 = u32(x2);
   call.r7.u32 = u32(y2);
-  sub_82223270(call, active_call.base);  // the hooked D3D_SetSurfaceClip: the front end records it
+  D3D_SetSurfaceClip(call, active_call.base);  // the hooked D3D_SetSurfaceClip: the front end records it
 }
 
 // D3DDevice_SetRenderState_*(device, value)
@@ -230,7 +230,7 @@ void BindNoShader(void* user, bool vertex) {
   PPCContext call = *original->ctx;
   call.r3.u32 = original->device;
   call.r4.u32 = 0;
-  (vertex ? __imp__sub_8222A0A8 : __imp__sub_82226730)(call, original->base);
+  (vertex ? __imp__D3DDevice_SetVertexShader : __imp__D3DDevice_SetPixelShader)(call, original->base);
 }
 
 bool UnsetAllCall(PPCContext& ctx, uint8_t* base) {
@@ -261,7 +261,7 @@ void DestroyViaOriginal(void* user, u32 resource) {
   auto* call_info = static_cast<DestroyCall*>(user);
   PPCContext call = *call_info->ctx;
   call.r3.u32 = resource;
-  sub_822084F0(call, call_info->base);
+  D3D_DestroyResource(call, call_info->base);
 }
 
 bool ResourceRelease(PPCContext& ctx, uint8_t* base) {
@@ -338,7 +338,7 @@ void KickOffDevice(void* user, u32 device_va) {
   auto* kick = static_cast<KickCall*>(user);
   PPCContext call = *kick->ctx;
   call.r3.u32 = device_va;
-  sub_82210AB0(call, kick->base);
+  D3D_CDevice_KickOff(call, kick->base);
 }
 
 FenceHooks MakeFenceHooks(KickCall& kick) {
@@ -399,7 +399,7 @@ void WaitFenceCall(u32 fence) {
                MakeFenceHooks(kick));
 }
 
-// D3DDevice_IsFencePending(fence) (sub_8228F650): fence 0 is never pending; the current
+// D3DDevice_IsFencePending(fence) (0x8228F650): fence 0 is never pending; the current
 // fence is kicked first, as it is only issued by a KickOff, then the test.
 bool IsFencePendingCall(PPCContext& ctx, uint8_t* base) {
   const u32 fence = ctx.r3.u32;
@@ -420,7 +420,7 @@ bool IsFencePendingCall(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-// CDevice::BlockOnFence(device, fence, type, no kick) (sub_8228F558).
+// CDevice::BlockOnFence(device, fence, type, no kick) (D3D_CDevice_BlockOnFence).
 bool CDeviceBlockOnFenceCall(PPCContext& ctx, uint8_t* base) {
   KickCall kick{&ctx, base};
   BlockOnFence(DeviceAt(base, ctx.r3.u32), ctx.r4.u32, (ctx.r6.u32 & 0xFF) != 0, MakeFenceHooks(kick));
@@ -441,7 +441,7 @@ bool BlockUntilIdleCall(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-// D3DDevice_BlockOnFence(fence) (sub_8228F3B0): the title's device, kick allowed.
+// D3DDevice_BlockOnFence(fence) (0x8228F3B0): the title's device, kick allowed.
 bool BlockOnFenceCall(PPCContext& ctx, uint8_t* base) {
   if (ctx.r3.u32) {
     KickCall kick{&ctx, base};
@@ -687,7 +687,7 @@ bool MiscGetResourceDevice(PPCContext& ctx, uint8_t* base) {
 }
 
 
-// D3DDevice_AddRef(device) (sub_8264E068) and D3DDevice_Release (Direct3DDevice_Release): the device's
+// D3DDevice_AddRef(device) (0x8264E068) and D3DDevice_Release: the device's
 // reference count is the word at +60. The original adds one and returns it. Release subtracts one and
 // returns it, except on the last reference, where it tears the device down (D3D::UninitializeDevice,
 // then frees the allocation at device - 4): that stays the original's, so the handler declines it.
@@ -766,7 +766,7 @@ bool MiscDrawVerticesUP(PPCContext& ctx, uint8_t* base) {
   const u32 device_va = ctx.r3.u32, count = ctx.r5.u32, data = ctx.r6.u32, stride = ctx.r7.u32;
   PPCContext call = ctx;
   call.r6.u32 = stride;
-  sub_8222CC50(call, base);
+  D3DDevice_BeginVertices(call, base);
   if (call.r3.u32)
     FinishVerticesUP(DeviceAt(base, device_va), call.r3.u32, data, count * stride);
   return true;

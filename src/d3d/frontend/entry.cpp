@@ -84,7 +84,7 @@ bool OnEnter(uint32_t function, PPCContext& ctx, uint8_t* base) {
     case kD3D_StampFences:
       return true;
     case kD3D_CacheFlush:
-      // D3D::CacheFlush(address, size) (sub_8220F508): dcbf over the range, then a sync. The host's
+      // D3D::CacheFlush(address, size) (D3D_CacheFlush): dcbf over the range, then a sync. The host's
       // caches are coherent, so only the barrier is kept, for what the CPU wrote before the GPU reads it.
       std::atomic_thread_fence(std::memory_order_seq_cst);
       return true;
@@ -93,7 +93,7 @@ bool OnEnter(uint32_t function, PPCContext& ctx, uint8_t* base) {
     case kD3D_CDevice_StartNewSegment:
       return StartNewSegment(ctx, base);
     case kD3D_CaptureRing:
-      // CDevice::CaptureRing(device, ...) (sub_82289F08): retrains the EDRAM and asks the kernel to
+      // CDevice::CaptureRing(device, ...) (D3D_CaptureRing): retrains the EDRAM and asks the kernel to
       // capture the ring, a loop that reserves ring space each pass. There is no ring to capture.
       ctx.r3.u64 = 1;
       return true;
@@ -113,7 +113,7 @@ bool OnEnter(uint32_t function, PPCContext& ctx, uint8_t* base) {
   }
 }
 
-// The device's first act, D3DDevice_SetRingBufferParameters(device, ...) (sub_82657508), stubbed
+// The device's first act, D3DDevice_SetRingBufferParameters(device, ...) (0x82657508), stubbed
 // (SetRingBufferParameters, sync.cpp): after it the scratch writeback block (device + 10900, which
 // SynchronizeToPresentationInterval waits on at +4) exists. The scratch registers the original's
 // GPU set-up packets pointed at it are recorded here: SCRATCH_ADDR names the block and

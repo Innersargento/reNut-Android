@@ -423,7 +423,7 @@ bool ResolveNative(PPCContext& ctx, uint8_t* base) {
     ctx.r8.u64 = scratch + 24;
     ctx.r9.u64 = scratch + 28;
     ctx.r10.u64 = o_width;
-    sub_82207680(ctx, base);
+    D3D_GetSubresourceLayout(ctx, base);
     ctx = saved;
     height = U32(base, o_height);
     width = U32(base, o_width);

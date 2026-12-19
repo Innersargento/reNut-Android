@@ -110,11 +110,6 @@ forward_stack_stores = true
 0x82564970 = {name = "supportGameIsShowdownTownScene", size = 224}
 0x82564a50 = {size = 320}
 0x82578638 = {name = "uiSystemSfxPlayOperation", size = 76}
-0x8264df28 = {name = "Direct3D_CreateDevice"}
-0x8264e080 = {name = "Direct3DDevice_Release"} # Actually named D3DDevice_Release
-0x82657488 = {name = "D3DDevice_BlockUntilIdle"}
-0x8265a198 = {name = "D3D__UninitializeDevice"} # D3D::UninitializeDevice
-0x82655ec8 = {name = "Direct3DDevice_CreateTexture"} # Actually named D3DDevice_CreateTexture
 0x826fc410 = {name = "XACTCreateEngine"}
 0x826fc508 = {name = "XACTCreateEngineInternal"}
 0x82aecf28 = {name = "R1_Audio_AudioSystem_c_AudioSystemError"} # R1::Audio::AudioSystem_c::AudioSystemError

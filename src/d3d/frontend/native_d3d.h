@@ -8,7 +8,7 @@
 // device directly - much of it inlined into game code by LTCG - so the device
 // is the one place the full state lives. Here the draw functions are replaced:
 // their state flush is done again from the device, following the PowerPC
-// (sub_826567C8, sub_8222BF10, ...), into records of a host list, and the
+// (D3DDevice_DrawIndexedVertices, sub_8222BF10, ...), into records of a host list, and the
 // draw itself becomes a record. Command buffers get a list of their own,
 // which a run appends to the list being recorded. Render targets are the
 // bound D3DSurfaces, resolves copy into the D3DTexture they name, vertex and
