@@ -41,14 +41,15 @@ void Recorder::RecQueue(const DrawPacket& pk, const DeferredSlot* slots, uint32_
 void Recorder::RecPost() {
   if (!rec_pending_) return;
   if (rec_pending_->packets.empty()) return;
+  bool wake;
   {
     std::lock_guard<std::mutex> lock(rec_mutex_);
     rec_queue_.push_back(rec_pending_);
-    rec_queued_.fetch_add(1, std::memory_order_release);
     rec_posted_.fetch_add(1, std::memory_order_release);
+    wake = rec_sleeping_;
   }
   rec_pending_ = nullptr;
-  rec_cv_.notify_one();
+  if (wake) rec_cv_.notify_one();
 }
 
 // Waits until everything handed to the recorder has been recorded.
@@ -61,41 +62,39 @@ void Recorder::SyncRecorder() {
     if (rec_completed_.load(std::memory_order_acquire) >= target) return;
   }
   std::unique_lock<std::mutex> lock(rec_mutex_);
+  ++rec_done_waiters_;
   rec_done_cv_.wait(lock, [&] { return rec_completed_.load(std::memory_order_acquire) >= target; });
+  --rec_done_waiters_;
 }
 
 void Recorder::RecThreadMain() {
   pthread_setname_np(pthread_self(), "PlumeRecord");
   for (;;) {
+    // Asleep whenever the queue is empty: a spin here (up to 20000 polls before sleeping) kept a core busy
+    // between batches and heated the chip the GPU shares, for a wake-up that costs a few microseconds.
     RecJob* job = nullptr;
-    // A short spin first: waking a sleeping thread costs more than the gap
-    // between two batches of a busy frame.
-    for (int i = 0; i < 20000 && !job; ++i) {
-      if (rec_queued_.load(std::memory_order_acquire) == 0) continue;
-      std::lock_guard<std::mutex> lock(rec_mutex_);
-      if (!rec_queue_.empty()) {
-        job = rec_queue_.front();
-        rec_queue_.pop_front();
-        rec_queued_.fetch_sub(1, std::memory_order_relaxed);
-      }
-    }
-    if (!job) {
+    {
       std::unique_lock<std::mutex> lock(rec_mutex_);
-      rec_cv_.wait(lock, [&] { return rec_stop_ || !rec_queue_.empty(); });
+      if (rec_queue_.empty()) {
+        rec_sleeping_ = true;
+        rec_cv_.wait(lock, [&] { return rec_stop_ || !rec_queue_.empty(); });
+        rec_sleeping_ = false;
+      }
       if (rec_queue_.empty()) return;  // stopping
       job = rec_queue_.front();
       rec_queue_.pop_front();
-      rec_queued_.fetch_sub(1, std::memory_order_relaxed);
     }
     for (const DrawPacket& pk : job->packets) {
       EmitDraw(pk, job->slots.data() + pk.first_slot, pk.slot_count);
     }
+    bool wake;
     {
       std::lock_guard<std::mutex> lock(rec_mutex_);
       rec_free_.push_back(job);
       rec_completed_.fetch_add(1, std::memory_order_release);
+      wake = rec_done_waiters_ != 0;
     }
-    rec_done_cv_.notify_all();
+    if (wake) rec_done_cv_.notify_all();
   }
 }
 

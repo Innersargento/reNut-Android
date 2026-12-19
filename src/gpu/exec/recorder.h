@@ -73,7 +73,10 @@ struct Recorder {
   std::mutex rec_mutex_;
   std::condition_variable rec_cv_, rec_done_cv_;
   std::deque<RecJob*> rec_queue_;
-  std::atomic<uint32_t> rec_queued_{0};
+  // Under rec_mutex_: the recording thread is asleep on rec_cv_, and how many threads wait on rec_done_cv_
+  // (SyncRecorder). A batch posted or finished wakes nobody when nobody sleeps: each notify is a futex call.
+  bool rec_sleeping_ = false;
+  uint32_t rec_done_waiters_ = 0;
   std::vector<RecJob*> rec_free_;
   std::vector<std::unique_ptr<RecJob>> rec_owned_;
   RecJob* rec_pending_ = nullptr;
