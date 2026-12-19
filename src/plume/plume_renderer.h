@@ -1,8 +1,7 @@
 #pragma once
-// Native renderer for renut_renderer = "plume". Owns the Android window's
-// swapchain through Plume and is fed by the Direct3D interception layer.
-// Stage 1: presents the colour of the game's last clear, which proves the
-// path from the game's Direct3D calls to the screen.
+// Native renderer for renut_renderer = "plume": the Vulkan device, the queue the GPU backend's frames are
+// submitted to, the frames in flight, the pipeline cache and the Vulkan layer. How a frame reaches the screen
+// (the swapchain, its pass, the present thread) is the presenter's (presenter.h).
 #include <android/native_window.h>
 
 #include <cstdint>
@@ -75,17 +74,16 @@ class PlumeRenderer {
   static void Stop();
   static PlumeRenderer* Get();
 
+  // The colour shown while there is no frame to show.
   void SetClearColor(float r, float g, float b, float a);
-  void Present();
   std::string report() const;
 
   plume::RenderDevice* device() const;
   plume::RenderCommandQueue* queue() const;
 
-  // Executes `frame` (already ended), then scales `source` (width x height of it
-  // is shown; in SHADER_READ layout after `frame` when PresentSamples(), in
-  // COPY_SOURCE otherwise) onto the swapchain and presents, in one submission on
-  // `slot`'s resources. `source` null presents the clear colour.
+  // Submits `frame` (already ended) on `slot`, then has the presenter show `source` (width x height of it; in
+  // SHADER_READ layout after `frame` when PresentSamples(), in COPY_SOURCE otherwise). `source` null shows the
+  // clear colour.
   //
   // Returns as soon as the work is queued: what `frame` used stays in use until
   // WaitForSlot(slot) returns, and the caller owns that wait.
@@ -102,20 +100,20 @@ class PlumeRenderer {
   // Background support. The Android surface goes away when the app leaves the
   // screen, but the game must stay alive to come back to.
   //
-  // PauseForBackground stops the frame loop at its next present (the command
+  // PauseForBackground stops the frame loop at its next frame (the command
   // thread parks there, so the game stalls behind its own fences) and never
   // touches the dead swapchain again. AttachWindow, once a new surface exists,
   // replaces the swapchain and lets the loop run. ReleaseForShutdown wakes a
   // parked thread so the runtime can stop while paused.
   void PauseForBackground();
-  // The player's own pause: the same parking at the next present, but the surface
+  // The player's own pause: the same parking at the next frame, but the surface
   // is alive, so the last frame stays on screen and nothing is saved or replaced.
   void SetPaused(bool paused);
   bool AttachWindow(PlumeWindow* window);
   void ReleaseForShutdown();
 
   // The size Java's SurfaceView reports for `window` (surfaceChanged), callable before
-  // the renderer exists. The swapchain follows it at the next present: Android does not
+  // the renderer exists. The swapchain follows it at the next frame: Android does not
   // fail the acquire when a surface turns, it scales the old images onto the new shape (a
   // game opened in portrait and turned to landscape was drawn stretched for good).
   static void SetSurfaceSize(PlumeWindow* window, uint32_t width, uint32_t height);
@@ -124,12 +122,6 @@ class PlumeRenderer {
 
  private:
   PlumeRenderer();
-  // Under swap_mutex: recreates the swapchain when the surface's size moved away from it,
-  // and logs what the window, the surface and the swapchain say.
-  void FollowSurfaceSize();
-  // Under swap_mutex: makes the swapchain again (every resize goes through it) as the present options ask.
-  bool ResizeSwapchain();
-  void LogSurface(const char* when);
   struct State;
   std::unique_ptr<State> state_;
 };

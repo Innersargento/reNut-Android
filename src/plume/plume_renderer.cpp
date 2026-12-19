@@ -3,7 +3,7 @@
 #include "platform/log.h"
 #include "platform/settings.h"
 
-#include "frame_pacing.h"
+#include "presenter.h"
 #include "plume_vulkan.h"
 #include "plume/shaders/host_shaders.h"
 #include "spirv_clip_distance.h"
@@ -50,109 +50,22 @@ namespace renut {
 using namespace plume;
 
 namespace {
-// The platform window as Plume's swapchain wants it, and the reference the
-// renderer keeps on it (the Android surface is reference counted).
-RenderWindow ToRenderWindow(PlumeWindow* window) { return window; }
-void AcquireWindow(PlumeWindow* window) { ANativeWindow_acquire(window); }
-void ReleaseWindow(PlumeWindow* window) { ANativeWindow_release(window); }
-}  // namespace
-
-namespace {
 std::mutex instance_mutex;
 std::unique_ptr<PlumeRenderer> instance;
-
-// What Java last said about a surface's size (PlumeRenderer::SetSurfaceSize). The window
-// is only compared, never used: it may be gone by the time a present reads this.
-struct SurfaceSize {
-  std::mutex mutex;
-  const PlumeWindow* window = nullptr;
-  uint32_t width = 0, height = 0;
-  uint64_t serial = 0;
-};
-SurfaceSize surface_size;
-
-const char* TransformName(VkSurfaceTransformFlagBitsKHR transform) {
-  switch (transform) {
-    case VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR: return "identity";
-    case VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR: return "rotate 90";
-    case VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR: return "rotate 180";
-    case VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR: return "rotate 270";
-    case VK_SURFACE_TRANSFORM_HORIZONTAL_MIRROR_BIT_KHR: return "mirror";
-    case VK_SURFACE_TRANSFORM_INHERIT_BIT_KHR: return "inherit";
-    default: return "mirror+rotate";
-  }
-}
-
 
 void Require(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 
-// What the layer's vkCreateSwapchainKHR makes of the swapchain Plume asks for. Plume asks for the window's size
-// and no pre-transform; the renderer says here, before each resize, what the surface is and what it wants.
-struct SwapchainPlan {
-  // Asked (zero sizes leave Plume's request as it is):
-  VkPhysicalDevice physical = VK_NULL_HANDLE;
-  uint32_t surface_w = 0, surface_h = 0;  // the surface, as the window is held
-  uint32_t frame_w = 0, frame_h = 0;      // the frame the swapchain is made to fit (0: the surface's own size)
-  bool prerotate = false;
-  // Made:
-  VkExtent2D extent{};  // of the images, turned with them
-  VkSurfaceTransformFlagBitsKHR transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;  // the preTransform given
-  VkSurfaceTransformFlagBitsKHR current = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;    // the surface's, as it was then
-  VkFormat format = VK_FORMAT_UNDEFINED;
-};
-SwapchainPlan swapchain_plan;
-
-// The render pass that shows a frame (PlumeRenderer::SubmitAndPresent): raw Vulkan, as Plume's passes always
-// load what the image held and a swapchain image is all written here.
-struct PresentPass {
-  bool ready = false;
-  VkDevice device = VK_NULL_HANDLE;
-  VkFormat format = VK_FORMAT_UNDEFINED;
-  VkRenderPass pass = VK_NULL_HANDLE;
-  VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
-  VkPipelineLayout layout = VK_NULL_HANDLE;
-  VkPipeline pipeline = VK_NULL_HANDLE;
-  VkSampler sampler = VK_NULL_HANDLE;
-  VkDescriptorPool pool = VK_NULL_HANDLE;
-  std::array<VkDescriptorSet, kPlumeFramesInFlight> sets{};
-  // A view and a framebuffer per swapchain image, made at its first present and dropped with the swapchain.
-  struct Image {
-    VkImage image = VK_NULL_HANDLE;
-    VkImageView view = VK_NULL_HANDLE;
-    VkFramebuffer framebuffer = VK_NULL_HANDLE;
-  };
-  std::vector<Image> images;
-
-  void DropImages() {
-    for (Image& image : images) {
-      if (image.framebuffer != VK_NULL_HANDLE) vkDestroyFramebuffer(device, image.framebuffer, nullptr);
-      if (image.view != VK_NULL_HANDLE) vkDestroyImageView(device, image.view, nullptr);
-    }
-    images.clear();
-  }
-  void Destroy();
-  const Image* ImageFor(VkImage image, VkFormat image_format, VkExtent2D extent);
-};
-
-// The constants of present.vert / present.frag.
-struct PresentConstants {
-  float turn[4];
-  float extent[2];
-  float uv_scale[2];
-  float uv_limit[2];
-};
 }  // namespace
 
 struct PlumeRenderer::State {
-  PlumeWindow* window = nullptr;
   std::string gpu;
   std::unique_ptr<VulkanInterface> api;
   std::unique_ptr<RenderDevice> device;
-  // The GPU time of each presented frame, for ADPF (platform/adpf.h): two timestamps per slot, one as the
-  // slot's submission starts (once the work queued before it is done, so a frame waiting behind the last
-  // one is not counted) and one after its present pass. Declared after `device`, so it goes before it.
+  // The GPU time of each frame, for ADPF (platform/adpf.h): two timestamps per slot, one as the frame's
+  // submission starts (once the work queued before it is done, so a frame waiting behind the last one is not
+  // counted) and one after it. Declared after `device`, so it goes before it.
   struct GpuTimer {
     VkDevice vk = VK_NULL_HANDLE;
     VkQueryPool pool = VK_NULL_HANDLE;
@@ -163,23 +76,22 @@ struct PlumeRenderer::State {
     }
   } gpu_timer;
   std::unique_ptr<RenderCommandQueue> queue;
-  std::unique_ptr<RenderSwapChain> swap;
-  // One set per frame in flight. A slot's fence guards everything that frame
-  // submitted, including the command list the processor recorded into it, so
-  // reusing a slot means waiting on it first.
+  // One set per frame in flight. A slot's fence guards everything that frame submitted, including the command
+  // list the processor recorded into it, so reusing a slot means waiting on it first (and on what the presenter
+  // drew of it).
   struct Slot {
-    std::unique_ptr<RenderCommandList> commands;
     std::unique_ptr<RenderCommandFence> fence;
-    std::unique_ptr<RenderCommandSemaphore> acquire;
     bool pending = false;
-    // gpu_timer: the list that resets the slot's two queries and writes the first, and whether the
-    // submission now on the slot wrote both.
-    std::unique_ptr<RenderCommandList> timer_begin;
+    // gpu_timer: the lists that reset the slot's two queries and write the first, and write the second, and
+    // whether the submission now on the slot wrote both.
+    std::unique_ptr<RenderCommandList> timer_begin, timer_end;
     bool timed = false;
   };
   std::array<Slot, kPlumeFramesInFlight> slots;
-
-  // Makes gpu_timer and the slots' first lists, where the graphics queue has timestamps and ADPF may use them.
+  // The swapchain, the pass that draws each frame onto it and the thread that presents (presenter.h). Declared
+  // after the queue, so it goes before it.
+  std::unique_ptr<Presenter> presenter;
+  // Makes gpu_timer and the slots' lists, where the graphics queue has timestamps and ADPF may use them.
   void StartGpuTimer() {
     const auto& settings = renut::GetSettings();
     if (!settings.adpf.Get() || !settings.adpf_gpu_time.Get()) return;
@@ -202,8 +114,9 @@ struct PlumeRenderer::State {
     if (vkCreateQueryPool(vulkan->vk, &info, nullptr, &pool) != VK_SUCCESS) return;
     for (Slot& slot : slots) {
       slot.timer_begin = queue->createCommandList();
-      if (!slot.timer_begin) {
-        for (Slot& other : slots) other.timer_begin.reset();
+      slot.timer_end = queue->createCommandList();
+      if (!slot.timer_begin || !slot.timer_end) {
+        for (Slot& other : slots) other.timer_begin.reset(), other.timer_end.reset();
         vkDestroyQueryPool(vulkan->vk, pool, nullptr);
         return;
       }
@@ -230,11 +143,7 @@ struct PlumeRenderer::State {
     renut::adpf::OnGpuFrame(int64_t(double(elapsed) * gpu_timer.ns_per_tick));
   }
 
-  std::vector<std::unique_ptr<RenderCommandSemaphore>> release;
-  RenderFormat format = RenderFormat::UNKNOWN;
-  // Background: the frame loop parks while `paused`. `swap_mutex` covers every use
-  // of the swapchain, so AttachWindow can replace it between two presents.
-  std::mutex swap_mutex;
+  // Background: the frame loop parks while `paused`.
   std::mutex pause_mutex;
   std::condition_variable pause_cv;
   bool paused = false;
@@ -243,47 +152,16 @@ struct PlumeRenderer::State {
     std::unique_lock lock(pause_mutex);
     pause_cv.wait(lock, [this] { return !paused || stopping; });
   }
-  std::mutex color_mutex;
-  std::array<float, 4> clear_color{0.f, 0.f, 0.f, 1.f};
-  std::atomic<uint64_t> frames{0};
-  // FollowSurfaceSize: the last surface size it acted on, presents since the last check
-  // of the surface's own extent, and the last mismatch it logged (logged once each).
-  uint64_t size_serial = 0;
-  uint32_t presents_since_check = 0;
-  uint32_t logged_extent_w = 0, logged_extent_h = 0;
-  // The letterboxed rectangle of the last present, logged when it changes.
-  int32_t blit_rect[4] = {-1, -1, -1, -1};
-  // The surface's size as the window is held: the window's own when it was attached, then what Java reports.
-  uint32_t surface_w = 0, surface_h = 0;
-  // The swapchain's images as the layer made them (SwapchainPlan), which is not what Plume believes when the
-  // swapchain is fitted to the frame or turned.
-  VkExtent2D extent{};
-  VkSurfaceTransformFlagBitsKHR transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
-  VkSurfaceTransformFlagBitsKHR surface_transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
-  // renut_plume_present_*: as read at start. `samples` is what the callers of SubmitAndPresent go by.
-  bool fit = false, prerotate = false, samples = false;
-  PresentPass pass;
-  // The frame the swapchain is fitted to, and the other size the last presents showed (the swapchain follows
-  // once it has been shown for a while: the internal resolution option).
-  uint32_t fit_w = 1280, fit_h = 720;
-  uint32_t fit_next_w = 0, fit_next_h = 0, fit_count = 0;
 
   ~State() {
+    presenter.reset();
     if (device) {
       vkDeviceWaitIdle(static_cast<VulkanDevice*>(device.get())->vk);
     }
-    release.clear();
-    pass.Destroy();
-    for (auto& slot : slots) {
-      slot.acquire.reset();
-      slot.fence.reset();
-      slot.commands.reset();
-    }
-    swap.reset();
+    for (auto& slot : slots) slot = {};
     queue.reset();
     device.reset();
     api.reset();
-    if (window) ReleaseWindow(window);
   }
 };
 
@@ -376,196 +254,7 @@ struct VulkanLayerState {
 };
 VulkanLayerState layer;
 
-// The pass, the pipeline and what they need. The shader modules and the pipeline are made by the driver's own
-// entry points: the layer's are for the modules and pipelines of the game's draws.
-bool CreatePresentPass(PresentPass& p, VkDevice device, VkFormat format) {
-  p.device = device;
-  p.format = format;
-  VkAttachmentDescription attachment{};
-  attachment.format = format;
-  attachment.samples = VK_SAMPLE_COUNT_1_BIT;
-  attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-  attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-  attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-  attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-  attachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-  attachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-  VkAttachmentReference color{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-  VkSubpassDescription subpass{};
-  subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-  subpass.colorAttachmentCount = 1;
-  subpass.pColorAttachments = &color;
-  // The image is acquired by the time the submission's semaphore wait ends, which the layer puts at every stage
-  // (LayerQueueSubmit); the frame's texture was written by the command list before this one.
-  VkSubpassDependency dependency{};
-  dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
-  dependency.dstSubpass = 0;
-  dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-  dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-  dependency.srcAccessMask = 0;
-  dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-  VkRenderPassCreateInfo pass_info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-  pass_info.attachmentCount = 1;
-  pass_info.pAttachments = &attachment;
-  pass_info.subpassCount = 1;
-  pass_info.pSubpasses = &subpass;
-  pass_info.dependencyCount = 1;
-  pass_info.pDependencies = &dependency;
-  if (vkCreateRenderPass(device, &pass_info, nullptr, &p.pass) != VK_SUCCESS) return false;
-
-  VkSamplerCreateInfo sampler_info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-  sampler_info.magFilter = VK_FILTER_LINEAR;
-  sampler_info.minFilter = VK_FILTER_LINEAR;
-  sampler_info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-  sampler_info.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-  sampler_info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-  sampler_info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-  sampler_info.maxAnisotropy = 1.0f;
-  if (vkCreateSampler(device, &sampler_info, nullptr, &p.sampler) != VK_SUCCESS) return false;
-
-  VkDescriptorSetLayoutBinding binding{};
-  binding.binding = 0;
-  binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-  binding.descriptorCount = 1;
-  binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-  VkDescriptorSetLayoutCreateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  set_info.bindingCount = 1;
-  set_info.pBindings = &binding;
-  if (vkCreateDescriptorSetLayout(device, &set_info, nullptr, &p.set_layout) != VK_SUCCESS) return false;
-  VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PresentConstants)};
-  VkPipelineLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-  layout_info.setLayoutCount = 1;
-  layout_info.pSetLayouts = &p.set_layout;
-  layout_info.pushConstantRangeCount = 1;
-  layout_info.pPushConstantRanges = &range;
-  if (vkCreatePipelineLayout(device, &layout_info, nullptr, &p.layout) != VK_SUCCESS) return false;
-
-  VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kPlumeFramesInFlight};
-  VkDescriptorPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-  pool_info.maxSets = kPlumeFramesInFlight;
-  pool_info.poolSizeCount = 1;
-  pool_info.pPoolSizes = &pool_size;
-  if (vkCreateDescriptorPool(device, &pool_info, nullptr, &p.pool) != VK_SUCCESS) return false;
-  std::array<VkDescriptorSetLayout, kPlumeFramesInFlight> layouts;
-  layouts.fill(p.set_layout);
-  VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-  allocate.descriptorPool = p.pool;
-  allocate.descriptorSetCount = kPlumeFramesInFlight;
-  allocate.pSetLayouts = layouts.data();
-  if (vkAllocateDescriptorSets(device, &allocate, p.sets.data()) != VK_SUCCESS) return false;
-
-  const auto create_module = layer.create_shader_module ? layer.create_shader_module : vkCreateShaderModule;
-  const auto destroy_module = layer.destroy_shader_module ? layer.destroy_shader_module : vkDestroyShaderModule;
-  const auto create_pipelines = layer.create_graphics ? layer.create_graphics : vkCreateGraphicsPipelines;
-  VkShaderModule vertex = VK_NULL_HANDLE, fragment = VK_NULL_HANDLE;
-  VkShaderModuleCreateInfo module_info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-  module_info.codeSize = sizeof(k_present_vert);
-  module_info.pCode = k_present_vert;
-  bool ok = create_module(device, &module_info, nullptr, &vertex) == VK_SUCCESS;
-  module_info.codeSize = sizeof(k_present_frag);
-  module_info.pCode = k_present_frag;
-  ok = ok && create_module(device, &module_info, nullptr, &fragment) == VK_SUCCESS;
-  if (ok) {
-    VkPipelineShaderStageCreateInfo stages[2] = {};
-    stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    stages[0].module = vertex;
-    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    stages[1].module = fragment;
-    stages[0].pName = stages[1].pName = "main";
-    VkPipelineVertexInputStateCreateInfo input{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-    VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
-    VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
-    viewport.viewportCount = 1;
-    viewport.scissorCount = 1;
-    VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
-    raster.polygonMode = VK_POLYGON_MODE_FILL;
-    raster.cullMode = VK_CULL_MODE_NONE;
-    raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-    raster.lineWidth = 1.0f;
-    VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-    VkPipelineColorBlendAttachmentState blend_attachment{};
-    blend_attachment.colorWriteMask =
-        VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-    VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-    blend.attachmentCount = 1;
-    blend.pAttachments = &blend_attachment;
-    const VkDynamicState dynamic_states[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-    VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-    dynamic.dynamicStateCount = 2;
-    dynamic.pDynamicStates = dynamic_states;
-    VkGraphicsPipelineCreateInfo pipeline_info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
-    pipeline_info.stageCount = 2;
-    pipeline_info.pStages = stages;
-    pipeline_info.pVertexInputState = &input;
-    pipeline_info.pInputAssemblyState = &assembly;
-    pipeline_info.pViewportState = &viewport;
-    pipeline_info.pRasterizationState = &raster;
-    pipeline_info.pMultisampleState = &multisample;
-    pipeline_info.pColorBlendState = &blend;
-    pipeline_info.pDynamicState = &dynamic;
-    pipeline_info.layout = p.layout;
-    pipeline_info.renderPass = p.pass;
-    ok = create_pipelines(device, VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &p.pipeline) == VK_SUCCESS &&
-         p.pipeline != VK_NULL_HANDLE;
-  }
-  if (vertex != VK_NULL_HANDLE) destroy_module(device, vertex, nullptr);
-  if (fragment != VK_NULL_HANDLE) destroy_module(device, fragment, nullptr);
-  p.ready = ok;
-  return ok;
-}
 }  // namespace
-
-void PresentPass::Destroy() {
-  ready = false;
-  if (device == VK_NULL_HANDLE) return;
-  DropImages();
-  if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, pipeline, nullptr);
-  if (pool != VK_NULL_HANDLE) vkDestroyDescriptorPool(device, pool, nullptr);
-  if (layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(device, layout, nullptr);
-  if (set_layout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device, set_layout, nullptr);
-  if (sampler != VK_NULL_HANDLE) vkDestroySampler(device, sampler, nullptr);
-  if (pass != VK_NULL_HANDLE) vkDestroyRenderPass(device, pass, nullptr);
-  pipeline = VK_NULL_HANDLE;
-  pool = VK_NULL_HANDLE;
-  layout = VK_NULL_HANDLE;
-  set_layout = VK_NULL_HANDLE;
-  sampler = VK_NULL_HANDLE;
-  pass = VK_NULL_HANDLE;
-  device = VK_NULL_HANDLE;
-}
-
-const PresentPass::Image* PresentPass::ImageFor(VkImage image, VkFormat image_format, VkExtent2D extent) {
-  for (const Image& known : images) {
-    if (known.image == image) return &known;
-  }
-  if (!ready || image_format != format || !extent.width || !extent.height) return nullptr;
-  Image made;
-  made.image = image;
-  VkImageViewCreateInfo view_info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-  view_info.image = image;
-  view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
-  view_info.format = format;
-  view_info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-  // (the driver's own entry point: the layer's is for the game's textures)
-  const auto create_view = layer.create_image_view ? layer.create_image_view : vkCreateImageView;
-  if (create_view(device, &view_info, nullptr, &made.view) != VK_SUCCESS) return nullptr;
-  VkFramebufferCreateInfo framebuffer_info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-  framebuffer_info.renderPass = pass;
-  framebuffer_info.attachmentCount = 1;
-  framebuffer_info.pAttachments = &made.view;
-  framebuffer_info.width = extent.width;
-  framebuffer_info.height = extent.height;
-  framebuffer_info.layers = 1;
-  if (vkCreateFramebuffer(device, &framebuffer_info, nullptr, &made.framebuffer) != VK_SUCCESS) {
-    vkDestroyImageView(device, made.view, nullptr);
-    return nullptr;
-  }
-  images.push_back(made);
-  return &images.back();
-}
 
 namespace {
 
@@ -839,8 +528,6 @@ bool PlumeRenderer::Start(PlumeWindow* window, std::string* error) {
     renutSetPlumeVulkanEntry(entry);
     std::unique_ptr<PlumeRenderer> renderer(new PlumeRenderer());
     auto& s = *renderer->state_;
-    s.window = window;
-    AcquireWindow(window);
     s.api = std::make_unique<VulkanInterface>();
     Require(s.api->isValid(), "Plume: instância Vulkan inválida.");
     // The instance has loaded the entry points; the layer replaces the few it
@@ -889,67 +576,24 @@ bool PlumeRenderer::Start(PlumeWindow* window, std::string* error) {
     }
     s.queue = s.device->createCommandQueue(RenderCommandListType::DIRECT);
     Require(bool(s.queue), "Plume: fila indisponível.");
-    // The Android surface reports RGBA8 on the tested devices; fall back to BGRA8.
-    auto* device = static_cast<VulkanDevice*>(s.device.get());
-    VkSurfaceKHR surface = VK_NULL_HANDLE;
-    VkAndroidSurfaceCreateInfoKHR info{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};
-    info.window = window;
-    Require(vkCreateAndroidSurfaceKHR(s.api->instance, &info, nullptr, &surface) == VK_SUCCESS,
-            "Plume: superfície indisponível.");
-    uint32_t count = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(device->physicalDevice, surface, &count, nullptr);
-    std::vector<VkSurfaceFormatKHR> formats(count);
-    vkGetPhysicalDeviceSurfaceFormatsKHR(device->physicalDevice, surface, &count, formats.data());
-    vkDestroySurfaceKHR(s.api->instance, surface, nullptr);
-    for (auto f : formats) {
-      if (f.format == VK_FORMAT_R8G8B8A8_UNORM) {
-        s.format = RenderFormat::R8G8B8A8_UNORM;
-        break;
-      }
-      if (f.format == VK_FORMAT_B8G8R8A8_UNORM) s.format = RenderFormat::B8G8R8A8_UNORM;
-    }
-    Require(s.format != RenderFormat::UNKNOWN, "Plume: superfície sem RGBA8/BGRA8.");
-    // How frames reach the screen (renut_plume_present_*). Without the pass the frame is blitted as before, and
-    // a blit cannot turn it: no pre-rotation then.
-    if (renut::GetSettings().plume_present_pass.Get()) {
-      const VkFormat present_format =
-          s.format == RenderFormat::R8G8B8A8_UNORM ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM;
-      if (!CreatePresentPass(s.pass, device->vk, present_format)) {
-        REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume present pass not made; frames are blitted to the swapchain");
-        s.pass.Destroy();
-      }
-    }
-    s.samples = s.pass.ready;
-    s.fit = renut::GetSettings().plume_present_fit.Get();
-    s.prerotate = s.pass.ready && renut::GetSettings().plume_present_prerotate.Get();
-    REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume present: {}, swapchain {}, {}",
-                s.pass.ready ? "one render pass" : "clear and blit",
-                s.fit ? "fitted to the frame" : "at the surface's size",
-                s.prerotate ? "turned as the surface is" : "turned by the compositor");
-    s.surface_w = uint32_t(std::max(ANativeWindow_getWidth(window), 0));
-    s.surface_h = uint32_t(std::max(ANativeWindow_getHeight(window), 0));
-    s.swap = s.queue->createSwapChain(RenderSwapChainDesc(ToRenderWindow(window), s.format, 3));
-    if (s.swap) s.swap->setVsyncEnabled(renut::GetSettings().plume_vsync.Get());
-    Require(s.swap && renderer->ResizeSwapchain() && s.swap->getTextureCount(), "Plume: swapchain inválida.");
     for (auto& slot : s.slots) {
-      slot.commands = s.queue->createCommandList();
       slot.fence = s.device->createCommandFence();
-      slot.acquire = s.device->createCommandSemaphore();
-      Require(slot.commands && slot.fence && slot.acquire,
-              "Plume: falha ao alocar a apresentação.");
+      Require(bool(slot.fence), "Plume: falha ao alocar a apresentação.");
     }
     s.StartGpuTimer();
-    while (s.release.size() < s.swap->getTextureCount()) {
-      s.release.push_back(s.device->createCommandSemaphore());
-    }
-    REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume renderer started on {} ({}x{})", s.gpu, s.swap->getWidth(),
-                s.swap->getHeight());
-    renderer->LogSurface("start");
+    s.presenter = std::make_unique<Presenter>(
+        s.device.get(), s.api->instance, s.queue.get(), window,
+        Presenter::DriverEntries{
+            layer.create_shader_module ? layer.create_shader_module : vkCreateShaderModule,
+            layer.destroy_shader_module ? layer.destroy_shader_module : vkDestroyShaderModule,
+            layer.create_graphics ? layer.create_graphics : vkCreateGraphicsPipelines,
+            layer.create_image_view ? layer.create_image_view : vkCreateImageView});
+    REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume renderer started on {}", s.gpu);
     {
       std::lock_guard cache_lock(pipeline_cache.mutex);
       pipeline_cache.lookup = layer.cache_control;
     }
-    PreloadPipelineCache(device->vk);
+    PreloadPipelineCache(static_cast<VulkanDevice*>(s.device.get())->vk);
     instance = std::move(renderer);
     return true;
   } catch (const std::exception& e) {
@@ -967,53 +611,7 @@ void PlumeRenderer::Stop() {
 PlumeRenderer* PlumeRenderer::Get() { return instance.get(); }
 
 void PlumeRenderer::SetClearColor(float r, float g, float b, float a) {
-  std::lock_guard lock(state_->color_mutex);
-  state_->clear_color = {r, g, b, a};
-}
-
-void PlumeRenderer::Present() {
-  auto& s = *state_;
-  std::lock_guard swap_lock(s.swap_mutex);
-  if (!s.swap) return;
-  std::array<float, 4> color;
-  {
-    std::lock_guard lock(s.color_mutex);
-    color = s.clear_color;
-  }
-  // Before the game draws anything there is no pipelining to preserve, so this
-  // path keeps slot 0 and waits.
-  WaitForAllSlots();
-  FollowSurfaceSize();
-  auto& slot = s.slots[0];
-  uint32_t index = 0;
-  if (!s.swap->acquireTexture(slot.acquire.get(), &index)) {
-    const bool resized = ResizeSwapchain();
-    REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume acquire failed before the first frame; swapchain resize {} ({}x{})",
-                resized ? "ok" : "FAILED", s.swap->getWidth(), s.swap->getHeight());
-    return;
-  }
-  auto* target = s.swap->getTexture(index);
-  slot.commands->begin();
-  slot.commands->barriers(RenderBarrierStage::COPY,
-                          RenderTextureBarrier(target, RenderTextureLayout::COPY_DEST));
-  VkClearColorValue value{};
-  for (int i = 0; i < 4; ++i) value.float32[i] = color[i];
-  VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-  vkCmdClearColorImage(static_cast<VulkanCommandList*>(slot.commands.get())->vk,
-                       static_cast<VulkanTexture*>(target)->vk,
-                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value, 1, &range);
-  slot.commands->barriers(RenderBarrierStage::NONE,
-                          RenderTextureBarrier(target, RenderTextureLayout::PRESENT));
-  slot.commands->end();
-  const RenderCommandList* list = slot.commands.get();
-  auto* wait = slot.acquire.get();
-  auto* signal = s.release[index].get();
-  s.queue->executeCommandLists(&list, 1, &wait, 1, &signal, 1, slot.fence.get());
-  s.swap->present(index, &signal, 1);
-  s.queue->waitForCommandFence(slot.fence.get());
-  if (s.frames.fetch_add(1) == 0) {
-    REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume presented its first frame");
-  }
+  state_->presenter->SetClearColor(r, g, b, a);
 }
 
 RenderDevice* PlumeRenderer::device() const { return state_->device.get(); }
@@ -1021,324 +619,54 @@ RenderCommandQueue* PlumeRenderer::queue() const { return state_->queue.get(); }
 
 void PlumeRenderer::WaitForSlot(uint32_t slot) {
   auto& s = *state_;
-  auto& entry = s.slots[slot % kPlumeFramesInFlight];
-  if (!entry.pending) return;
-  s.queue->waitForCommandFence(entry.fence.get());
-  entry.pending = false;
-  s.ReadGpuTime(slot % kPlumeFramesInFlight);
+  const uint32_t index = slot % kPlumeFramesInFlight;
+  auto& entry = s.slots[index];
+  if (entry.pending) {
+    s.queue->waitForCommandFence(entry.fence.get());
+    entry.pending = false;
+    s.ReadGpuTime(index);
+  }
+  if (s.presenter) s.presenter->WaitForSet(index);
 }
 
 void PlumeRenderer::WaitForAllSlots() {
   for (uint32_t i = 0; i < kPlumeFramesInFlight; ++i) WaitForSlot(i);
 }
 
-bool PlumeRenderer::PresentSamples() const { return state_->samples; }
-
-// Every swapchain is made here (under swap_mutex): the layer is told what to make of Plume's request, the
-// views and framebuffers of the old images go, and what was made is read back.
-bool PlumeRenderer::ResizeSwapchain() {
-  auto& s = *state_;
-  if (!s.swap) return false;
-  // What the frames in flight draw into goes with the old swapchain.
-  WaitForAllSlots();
-  s.pass.DropImages();
-  // A frame was turned for a swapchain the pass can no longer draw into: the compositor turns them again.
-  if (!s.pass.ready) s.prerotate = false;
-  SwapchainPlan& plan = swapchain_plan;
-  const bool planned = (s.fit || s.prerotate) && s.surface_w && s.surface_h;
-  plan.physical = static_cast<VulkanDevice*>(s.device.get())->physicalDevice;
-  plan.surface_w = planned ? s.surface_w : 0;
-  plan.surface_h = planned ? s.surface_h : 0;
-  plan.frame_w = s.fit ? s.fit_w : 0;
-  plan.frame_h = s.fit ? s.fit_h : 0;
-  plan.prerotate = s.prerotate;
-  plan.extent = {};
-  // Plume sizes its request from the window, which answers the size its buffers were last given (the fitted
-  // or turned one): it is given the surface's own again, so that what Plume calls the swapchain's size stays
-  // the surface's (FollowSurfaceSize compares the two).
-  if (planned && s.window &&
-      (uint32_t(ANativeWindow_getWidth(s.window)) != s.surface_w ||
-       uint32_t(ANativeWindow_getHeight(s.window)) != s.surface_h)) {
-    ANativeWindow_setBuffersGeometry(s.window, int32_t(s.surface_w), int32_t(s.surface_h), 0);
-  }
-  const bool resized = s.swap->resize();
-  while (resized && s.release.size() < s.swap->getTextureCount()) {
-    s.release.push_back(s.device->createCommandSemaphore());
-  }
-  if (resized && plan.extent.width && plan.extent.height) {
-    s.extent = plan.extent;
-    s.transform = plan.transform;
-    s.surface_transform = plan.current;
-  } else if (resized) {
-    s.extent = {s.swap->getWidth(), s.swap->getHeight()};
-    s.transform = s.surface_transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
-  }
-  s.blit_rect[0] = -1;
-  if (resized) {
-    REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume swapchain images {}x{}, pre-transform {} (surface {}x{}, fitted to {}x{})",
-                s.extent.width, s.extent.height, TransformName(s.transform), s.surface_w, s.surface_h,
-                plan.frame_w, plan.frame_h);
-  }
-  return resized;
-}
+bool PlumeRenderer::PresentSamples() const { return state_->presenter->Samples(); }
 
 void PlumeRenderer::SubmitAndPresent(RenderCommandList* frame, RenderTexture* source,
                                      uint32_t width, uint32_t height, uint32_t slot_index) {
   auto& s = *state_;
   // In the background the loop stops here, holding the finished frame.
   s.WaitWhilePaused();
-  std::lock_guard swap_lock(s.swap_mutex);
-  if (s.swap) {
-    // How the swapchain presents follows the frame-rate target, live. On the
-    // display's vertical sync (FIFO) every present waits for a refresh, so the
-    // refresh rate (120 Hz on the fast panels) was a ceiling no matter what the
-    // game or the pacer asked for. Above the sync ceiling, or unlimited, it
-    // queues nothing: Mailbox replaces a waiting frame with the newer one, and
-    // Immediate shows it at once where the driver has that and not Mailbox.
-    auto* chain = static_cast<VulkanSwapChain*>(s.swap.get());
-    VkPresentModeKHR want = VK_PRESENT_MODE_FIFO_KHR;
-    if (!(pacing::PresentVsync() && renut::GetSettings().plume_vsync.Get())) {
-      if (chain->mailboxPresentModeSupported) {
-        want = VK_PRESENT_MODE_MAILBOX_KHR;
-      } else if (chain->immediatePresentModeSupported) {
-        want = VK_PRESENT_MODE_IMMEDIATE_KHR;
-      }
-    }
-    static VkPresentModeKHR refused = VK_PRESENT_MODE_MAX_ENUM_KHR;
-    if (chain->createdPresentMode != want && want != refused) {
-      // The images in flight go before the swapchain is replaced under them.
-      WaitForAllSlots();
-      chain->requiredPresentMode = want;
-      if (ResizeSwapchain()) {
-        REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume presents {} (target {} FPS)",
-                    want == VK_PRESENT_MODE_FIFO_KHR      ? "on the vertical sync"
-                    : want == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox"
-                                                          : "immediate",
-                    pacing::Target());
-      } else {
-        chain->requiredPresentMode = chain->createdPresentMode;
-        refused = want;
-        REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume could not change the present mode; keeping the current one");
-      }
-    }
-  }
-  if (s.swap) FollowSurfaceSize();
-  if (s.swap && s.fit) {
-    // The swapchain is fitted to the frame's size; a frame of another size (the internal resolution option)
-    // is followed once it has been shown for half a second or so, not at the first one.
-    if (source && width && height && (width != s.fit_w || height != s.fit_h)) {
-      if (width != s.fit_next_w || height != s.fit_next_h) {
-        s.fit_next_w = width;
-        s.fit_next_h = height;
-        s.fit_count = 0;
-      }
-      if (++s.fit_count >= 30) {
-        REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume frames are {}x{} now (the swapchain was fitted to {}x{}): recreating it", width,
-                    height, s.fit_w, s.fit_h);
-        s.fit_w = width;
-        s.fit_h = height;
-        s.fit_count = 0;
-        ResizeSwapchain();
-      }
-    } else {
-      s.fit_count = 0;
-    }
-  }
-  // The pass was lost (a framebuffer the driver would not make) under a turned swapchain: a blit cannot turn.
-  if (s.swap && !s.pass.ready && s.transform != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) ResizeSwapchain();
-  auto& slot = s.slots[slot_index % kPlumeFramesInFlight];
+  const uint32_t index = slot_index % kPlumeFramesInFlight;
+  auto& slot = s.slots[index];
   // The caller waits before it reuses a slot, so this one is free by now.
-  WaitForSlot(slot_index);
-  uint32_t index = 0;
-  bool acquired = s.swap && s.swap->acquireTexture(slot.acquire.get(), &index);
-  if (!acquired) {
-    // Still run the frame: the guest's fences and resolved textures depend on it.
-    if (frame) {
-      const RenderCommandList* list = frame;
-      s.queue->executeCommandLists(&list, 1, nullptr, 0, nullptr, 0, slot.fence.get());
-      slot.pending = true;
+  WaitForSlot(index);
+  if (frame) {
+    // On its own, waiting for nothing: the GPU starts it now, whether or not the compositor has an image free.
+    // ADPF's GPU time: the first timestamp waits for everything queued before (the last frame still running),
+    // the second for the frame.
+    const bool timed = s.gpu_timer.pool != VK_NULL_HANDLE;
+    if (timed) {
+      slot.timer_begin->begin();
+      VkCommandBuffer begin_cb = static_cast<VulkanCommandList*>(slot.timer_begin.get())->vk;
+      vkCmdResetQueryPool(begin_cb, s.gpu_timer.pool, 2 * index, 2);
+      vkCmdWriteTimestamp(begin_cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.gpu_timer.pool, 2 * index);
+      slot.timer_begin->end();
+      slot.timer_end->begin();
+      vkCmdWriteTimestamp(static_cast<VulkanCommandList*>(slot.timer_end.get())->vk,
+                          VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.gpu_timer.pool, 2 * index + 1);
+      slot.timer_end->end();
     }
-    if (s.swap && (!s.window || ANativeWindow_getWidth(s.window) <= 0 || ANativeWindow_getHeight(s.window) <= 0)) {
-      // The surface is gone (Android answers a negative size): Plume would clamp that to the
-      // largest extent and fail, leaving the swapchain's size at 4096x4096. The new surface
-      // comes through AttachWindow.
-      REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume acquire failed (frame {}) on a dead surface ({}x{}); no resize", s.frames.load(),
-                  s.window ? ANativeWindow_getWidth(s.window) : -1, s.window ? ANativeWindow_getHeight(s.window) : -1);
-    } else if (s.swap) {
-      const bool resized = ResizeSwapchain();
-      REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume acquire failed (frame {}); swapchain resize {} ({}x{}, {} images)",
-                  s.frames.load(), resized ? "ok" : "FAILED", s.swap->getWidth(), s.swap->getHeight(),
-                  s.swap->getTextureCount());
-      LogSurface("after a failed acquire");
-    } else {
-      REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume present with no swapchain (frame {})", s.frames.load());
-    }
-    return;
+    const RenderCommandList* lists[] = {slot.timer_begin.get(), frame, slot.timer_end.get()};
+    s.queue->executeCommandLists(timed ? lists : lists + 1, timed ? 3 : 1, nullptr, 0, nullptr, 0,
+                                 slot.fence.get());
+    slot.timed = timed;
+    slot.pending = true;
   }
-  auto* target = s.swap->getTexture(index);
-  slot.commands->begin();
-  VkCommandBuffer cb = static_cast<VulkanCommandList*>(slot.commands.get())->vk;
-  VkImage dst = static_cast<VulkanTexture*>(target)->vk;
-  // Black around a letterboxed frame; the game's last clear colour otherwise.
-  VkClearColorValue background{};
-  if (!source) {
-    std::lock_guard lock(s.color_mutex);
-    for (int i = 0; i < 4; ++i) background.float32[i] = s.clear_color[i];
-  }
-  // The images as they were made (the layer may have fitted and turned them), and the picture as the player
-  // sees it: a quarter turn swaps its sides.
-  const VkExtent2D extent =
-      s.extent.width && s.extent.height ? s.extent : VkExtent2D{s.swap->getWidth(), s.swap->getHeight()};
-  const bool sideways = s.transform == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
-                        s.transform == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
-  // Letterbox: keep the guest's aspect ratio inside the picture.
-  const float sw = float(sideways ? extent.height : extent.width);
-  const float sh = float(sideways ? extent.width : extent.height);
-  int32_t x = 0, y = 0, w = 0, h = 0;
-  if (source && width && height) {
-    const float scale = std::min(sw / float(width), sh / float(height));
-    w = int32_t(float(width) * scale), h = int32_t(float(height) * scale);
-    x = (int32_t(sw) - w) / 2, y = (int32_t(sh) - h) / 2;
-    if (s.blit_rect[0] != x || s.blit_rect[1] != y || s.blit_rect[2] != w || s.blit_rect[3] != h) {
-      REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume shows the {}x{} frame at {}x{}+{}+{} of the {}x{} picture (images {}x{}, {}; "
-                  "frame {})",
-                  width, height, w, h, x, y, uint32_t(sw), uint32_t(sh), extent.width, extent.height,
-                  TransformName(s.transform), s.frames.load());
-      s.blit_rect[0] = x;
-      s.blit_rect[1] = y;
-      s.blit_rect[2] = w;
-      s.blit_rect[3] = h;
-    }
-  }
-  const auto* chain = static_cast<VulkanSwapChain*>(s.swap.get());
-  const PresentPass::Image* image =
-      s.pass.ready ? s.pass.ImageFor(dst, chain->pickedSurfaceFormat.format, extent) : nullptr;
-  if (s.pass.ready && !image) {
-    REXLOG_CAT_ERROR(rex::log::renut, "Renut: Plume present pass: no framebuffer for a {}x{} swapchain image (format {}, pass {}); "
-                 "frames are blitted from now on",
-                 extent.width, extent.height, int(chain->pickedSurfaceFormat.format), int(s.pass.format));
-    s.pass.ready = false;
-  }
-  if (image) {
-    // One pass: the image is cleared as the pass begins (in the tiles, not by a fill of its own) and the frame
-    // is a rectangle sampled from its texture, which the caller left in SHADER_READ.
-    auto* texture = static_cast<VulkanTexture*>(source);
-    const bool draw = texture && texture->imageView != VK_NULL_HANDLE && w > 0 && h > 0;
-    const VkDescriptorSet set = s.pass.sets[slot_index % kPlumeFramesInFlight];
-    if (draw) {
-      VkDescriptorImageInfo sampled{s.pass.sampler, texture->imageView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-      VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-      write.dstSet = set;
-      write.dstBinding = 0;
-      write.descriptorCount = 1;
-      write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-      write.pImageInfo = &sampled;
-      vkUpdateDescriptorSets(s.pass.device, 1, &write, 0, nullptr);
-    }
-    VkClearValue clear{};
-    clear.color = background;
-    VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    begin.renderPass = s.pass.pass;
-    begin.framebuffer = image->framebuffer;
-    begin.renderArea = {{0, 0}, extent};
-    begin.clearValueCount = 1;
-    begin.pClearValues = &clear;
-    vkCmdBeginRenderPass(cb, &begin, VK_SUBPASS_CONTENTS_INLINE);
-    if (draw) {
-      const float texture_w = float(std::max<uint32_t>(uint32_t(texture->desc.width), 1u));
-      const float texture_h = float(std::max<uint32_t>(uint32_t(texture->desc.height), 1u));
-      PresentConstants constants{};
-      // The picture is turned against the turn the compositor leaves out: a point (x, y) of it, y down, goes to
-      // (-y, x) under "rotate 90", (-x, -y) under 180 and (y, -x) under 270. By columns.
-      switch (s.transform) {
-        case VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR:
-          constants.turn[1] = 1.f, constants.turn[2] = -1.f;
-          break;
-        case VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR:
-          constants.turn[0] = -1.f, constants.turn[3] = -1.f;
-          break;
-        case VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR:
-          constants.turn[1] = -1.f, constants.turn[2] = 1.f;
-          break;
-        default:
-          constants.turn[0] = 1.f, constants.turn[3] = 1.f;
-          break;
-      }
-      constants.extent[0] = float(w) / sw;
-      constants.extent[1] = float(h) / sh;
-      constants.uv_scale[0] = float(width) / texture_w;
-      constants.uv_scale[1] = float(height) / texture_h;
-      constants.uv_limit[0] = (float(width) - 0.5f) / texture_w;
-      constants.uv_limit[1] = (float(height) - 0.5f) / texture_h;
-      const VkViewport viewport{0.f, 0.f, float(extent.width), float(extent.height), 0.f, 1.f};
-      const VkRect2D scissor{{0, 0}, extent};
-      vkCmdSetViewport(cb, 0, 1, &viewport);
-      vkCmdSetScissor(cb, 0, 1, &scissor);
-      vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, s.pass.pipeline);
-      vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, s.pass.layout, 0, 1, &set, 0, nullptr);
-      vkCmdPushConstants(cb, s.pass.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                         sizeof(constants), &constants);
-      vkCmdDraw(cb, 4, 1, 0, 0);
-    }
-    vkCmdEndRenderPass(cb);
-    // The pass left the image ready to present; Plume, whose barriers go by what it last set, is told.
-    static_cast<VulkanTexture*>(target)->textureLayout = RenderTextureLayout::PRESENT;
-  } else {
-    slot.commands->barriers(RenderBarrierStage::COPY,
-                            RenderTextureBarrier(target, RenderTextureLayout::COPY_DEST));
-    VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    vkCmdClearColorImage(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &background, 1, &range);
-    if (source && w > 0 && h > 0) {
-      // The caller left the texture to be sampled (PresentSamples) and the pass was lost since: the blit takes
-      // it as a copy source and gives it back.
-      if (s.samples) {
-        slot.commands->barriers(RenderBarrierStage::COPY,
-                                RenderTextureBarrier(source, RenderTextureLayout::COPY_SOURCE));
-      }
-      VkImageBlit blit{};
-      blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-      blit.srcOffsets[1] = {int32_t(width), int32_t(height), 1};
-      blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-      blit.dstOffsets[0] = {x, y, 0};
-      blit.dstOffsets[1] = {x + w, y + h, 1};
-      vkCmdBlitImage(cb, static_cast<VulkanTexture*>(source)->vk,
-                     VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                     1, &blit, VK_FILTER_LINEAR);
-      if (s.samples) {
-        slot.commands->barriers(RenderBarrierStage::GRAPHICS,
-                                RenderTextureBarrier(source, RenderTextureLayout::SHADER_READ));
-      }
-    }
-    slot.commands->barriers(RenderBarrierStage::NONE,
-                            RenderTextureBarrier(target, RenderTextureLayout::PRESENT));
-  }
-  // ADPF's GPU time: the first timestamp waits for everything queued before this submission (the last frame
-  // still running), the second for the whole of it, present pass included.
-  const uint32_t timer_index = slot_index % kPlumeFramesInFlight;
-  const bool timed = s.gpu_timer.pool && frame;
-  if (timed) {
-    vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.gpu_timer.pool, 2 * timer_index + 1);
-  }
-  slot.commands->end();
-  if (timed) {
-    slot.timer_begin->begin();
-    VkCommandBuffer begin_cb = static_cast<VulkanCommandList*>(slot.timer_begin.get())->vk;
-    vkCmdResetQueryPool(begin_cb, s.gpu_timer.pool, 2 * timer_index, 2);
-    vkCmdWriteTimestamp(begin_cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.gpu_timer.pool, 2 * timer_index);
-    slot.timer_begin->end();
-  }
-  const RenderCommandList* lists[] = {slot.timer_begin.get(), frame, slot.commands.get()};
-  const uint32_t first = timed ? 0 : frame ? 1 : 2;
-  auto* wait = slot.acquire.get();
-  auto* signal = s.release[index].get();
-  s.queue->executeCommandLists(lists + first, 3 - first, &wait, 1, &signal, 1, slot.fence.get());
-  slot.timed = timed;
-  s.swap->present(index, &signal, 1);
-  // No wait: the caller records the next frame while this one runs.
-  slot.pending = true;
-  if (s.frames.fetch_add(1) == 0) {
-    REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume presented its first frame");
-  }
+  s.presenter->Show(source, width, height, index);
 }
 
 void PlumeRenderer::PauseForBackground() {
@@ -1368,36 +696,7 @@ void PlumeRenderer::ReleaseForShutdown() {
 
 bool PlumeRenderer::AttachWindow(PlumeWindow* window) {
   auto& s = *state_;
-  if (!window) return false;
-  // Waits for a present that was already under way when the surface died.
-  std::lock_guard swap_lock(s.swap_mutex);
-  try {
-    AcquireWindow(window);
-    // Everything queued before the pause has to finish before the old swapchain
-    // goes: it may still hold images the presentation engine is showing.
-    WaitForAllSlots();
-    vkDeviceWaitIdle(static_cast<VulkanDevice*>(s.device.get())->vk);
-    s.release.clear();
-    s.pass.DropImages();
-    s.swap.reset();
-    if (s.window) ReleaseWindow(s.window);
-    s.window = window;
-    // The new surface's size is the window's until Java reports one for it (FollowSurfaceSize).
-    s.surface_w = uint32_t(std::max(ANativeWindow_getWidth(window), 0));
-    s.surface_h = uint32_t(std::max(ANativeWindow_getHeight(window), 0));
-    s.swap = s.queue->createSwapChain(RenderSwapChainDesc(ToRenderWindow(window), s.format, 3));
-    if (s.swap) s.swap->setVsyncEnabled(renut::GetSettings().plume_vsync.Get());
-    Require(s.swap && ResizeSwapchain() && s.swap->getTextureCount(), "Plume: swapchain inválida.");
-    REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume swapchain recreated ({}x{})", s.swap->getWidth(), s.swap->getHeight());
-    // A new surface: whatever Java said about the old one no longer counts, and the next
-    // size it reports for this one is taken again even if it equals an earlier one.
-    s.size_serial = 0;
-    s.blit_rect[0] = -1;
-    LogSurface("new surface");
-  } catch (const std::exception& e) {
-    REXLOG_CAT_ERROR(rex::log::renut, "Renut: {}", e.what());
-    return false;
-  }
+  if (!window || !s.presenter->AttachWindow(window)) return false;
   {
     std::lock_guard lock(s.pause_mutex);
     s.paused = false;
@@ -1407,142 +706,15 @@ bool PlumeRenderer::AttachWindow(PlumeWindow* window) {
 }
 
 void PlumeRenderer::SetSurfaceSize(PlumeWindow* window, uint32_t width, uint32_t height) {
-  uint64_t serial;
-  {
-    std::lock_guard lock(surface_size.mutex);
-    surface_size.window = window;
-    surface_size.width = width;
-    surface_size.height = height;
-    serial = ++surface_size.serial;
-  }
-  REXLOG_CAT_INFO(rex::log::renut, "Renut: surface {} reports {}x{} ({}; window says {}x{}, report {})", static_cast<const void*>(window),
-              width, height, width >= height ? "landscape" : "portrait",
-              window ? ANativeWindow_getWidth(window) : -1, window ? ANativeWindow_getHeight(window) : -1, serial);
-}
-
-void PlumeRenderer::LogSurface(const char* when) {
-  auto& s = *state_;
-  if (!s.swap) {
-    REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume surface ({}): no swapchain", when);
-    return;
-  }
-  auto* chain = static_cast<VulkanSwapChain*>(s.swap.get());
-  auto* device = static_cast<VulkanDevice*>(s.device.get());
-  VkSurfaceCapabilitiesKHR caps{};
-  const VkResult result = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device->physicalDevice, chain->surface, &caps);
-  REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume surface ({}): window {}x{} format {}; swapchain {}x{}, {} images, present mode {}",
-              when, s.window ? ANativeWindow_getWidth(s.window) : -1, s.window ? ANativeWindow_getHeight(s.window) : -1,
-              s.window ? ANativeWindow_getFormat(s.window) : -1, s.swap->getWidth(), s.swap->getHeight(),
-              s.swap->getTextureCount(), int(chain->createdPresentMode));
-  if (result != VK_SUCCESS) {
-    REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume surface ({}): vkGetPhysicalDeviceSurfaceCapabilitiesKHR = {}", when, int(result));
-    return;
-  }
-  // The extent is the window's own shape (the Mali reports 1920x1200 under "rotate 90" on a
-  // tablet held in landscape): the compositor turns the images after when preTransform is identity, and the
-  // images are made turned when it is the surface's (renut_plume_present_prerotate, ResizeSwapchain).
-  REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume surface ({}): currentExtent {}x{}, extent {}x{}..{}x{}, transform {} "
-              "(supported {:#x}), images {}..{}",
-              when, caps.currentExtent.width, caps.currentExtent.height, caps.minImageExtent.width, caps.minImageExtent.height, caps.maxImageExtent.width,
-              caps.maxImageExtent.height, TransformName(caps.currentTransform), uint32_t(caps.supportedTransforms),
-              caps.minImageCount, caps.maxImageCount);
-}
-
-void PlumeRenderer::FollowSurfaceSize() {
-  auto& s = *state_;
-  if (!s.swap) return;
-  const PlumeWindow* window;
-  uint32_t width, height;
-  uint64_t serial;
-  {
-    std::lock_guard lock(surface_size.mutex);
-    window = surface_size.window;
-    width = surface_size.width;
-    height = surface_size.height;
-    serial = surface_size.serial;
-  }
-  if (serial != s.size_serial) {
-    s.size_serial = serial;
-    s.presents_since_check = 0;
-    if (window != s.window) {
-      REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume ignores a size for surface {} (it presents to {})", static_cast<const void*>(window),
-                  static_cast<const void*>(s.window));
-    } else if (!width || !height) {
-      REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume ignores an empty surface size {}x{}", width, height);
-    } else if (width == s.swap->getWidth() && height == s.swap->getHeight() &&
-               (!(s.fit || s.prerotate) || (width == s.surface_w && height == s.surface_h))) {
-      s.surface_w = width;
-      s.surface_h = height;
-      REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume swapchain already {}x{}, as the surface (frame {})", width, height, s.frames.load());
-    } else {
-      REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume swapchain is {}x{} but the surface is now {}x{} (frame {}): recreating it",
-                  s.swap->getWidth(), s.swap->getHeight(), width, height, s.frames.load());
-      // Images the presentation engine may still hold go first.
-      WaitForAllSlots();
-      // Plume sizes the swapchain from the window, which keeps answering the size its
-      // buffers were last given: give it the surface's own.
-      const int32_t window_w = ANativeWindow_getWidth(s.window), window_h = ANativeWindow_getHeight(s.window);
-      if (uint32_t(window_w) != width || uint32_t(window_h) != height) {
-        const int32_t set = ANativeWindow_setBuffersGeometry(s.window, int32_t(width), int32_t(height), 0);
-        REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume window said {}x{}; buffers set to {}x{} (result {}, now {}x{})", window_w, window_h,
-                    width, height, set, ANativeWindow_getWidth(s.window), ANativeWindow_getHeight(s.window));
-      }
-      s.surface_w = width;
-      s.surface_h = height;
-      const bool resized = ResizeSwapchain();
-      if (resized && s.swap->getWidth() == width && s.swap->getHeight() == height) {
-        REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume swapchain recreated at {}x{} ({} images)", s.swap->getWidth(), s.swap->getHeight(),
-                    s.swap->getTextureCount());
-      } else {
-        REXLOG_CAT_ERROR(rex::log::renut, "Renut: Plume swapchain resize to {}x{} {}: it is {}x{}", width, height,
-                     resized ? "gave another size" : "FAILED", s.swap->getWidth(), s.swap->getHeight());
-      }
-      s.blit_rect[0] = -1;
-      LogSurface("after following the surface");
-    }
-    return;
-  }
-  // Now and then, ask the surface itself too and log once each size that disagrees with
-  // the swapchain, in case a change ever arrives without Java seeing it.
-  if (++s.presents_since_check < 120) return;
-  s.presents_since_check = 0;
-  auto* chain = static_cast<VulkanSwapChain*>(s.swap.get());
-  VkSurfaceCapabilitiesKHR caps{};
-  if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(static_cast<VulkanDevice*>(s.device.get())->physicalDevice,
-                                                chain->surface, &caps) != VK_SUCCESS ||
-      caps.currentExtent.width == UINT32_MAX) {
-    return;
-  }
-  // The phone was turned upside down: the surface keeps its size, so Java reports nothing, and only its
-  // transform says it. The frames are turned the new way from the next swapchain on (until then the compositor
-  // makes up the difference).
-  if (s.prerotate && caps.currentTransform != s.surface_transform) {
-    REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume surface transform is {} now (the swapchain was made under {}): recreating it",
-                TransformName(caps.currentTransform), TransformName(s.surface_transform));
-    ResizeSwapchain();
-    // (whatever was made, this transform has been answered: one try each time it changes)
-    s.surface_transform = caps.currentTransform;
-    return;
-  }
-  // (a fitted or turned swapchain makes the window answer its images' size)
-  if (caps.currentExtent.width == s.extent.width && caps.currentExtent.height == s.extent.height) return;
-  const uint32_t sw = s.swap->getWidth(), sh = s.swap->getHeight();
-  if (caps.currentExtent.width == sw && caps.currentExtent.height == sh) {
-    s.logged_extent_w = s.logged_extent_h = 0;
-  } else if (caps.currentExtent.width != s.logged_extent_w || caps.currentExtent.height != s.logged_extent_h) {
-    s.logged_extent_w = caps.currentExtent.width;
-    s.logged_extent_h = caps.currentExtent.height;
-    REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume surface extent {}x{} (transform {}) differs from the {}x{} swapchain (frame {})",
-                caps.currentExtent.width, caps.currentExtent.height, TransformName(caps.currentTransform), sw, sh,
-                s.frames.load());
-  }
+  Presenter::SetSurfaceSize(window, width, height);
 }
 
 std::string PlumeRenderer::report() const {
   std::ostringstream out;
-  out << "Plume: " << state_->gpu << ", quadros apresentados: " << state_->frames.load();
+  out << "Plume: " << state_->gpu << ", quadros apresentados: " << state_->presenter->Frames();
   return out.str();
 }
+
 
 }  // namespace renut
 
