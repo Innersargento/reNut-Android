@@ -6,10 +6,10 @@
 #include "presenter.h"
 #include "plume_vulkan.h"
 #include "plume/shaders/host_shaders.h"
-#include "spirv_clip_distance.h"
-#include "spirv_descriptor_sets.h"
-#include "spirv_int64.h"
-#include "spirv_vertex_inputs.h"
+#include "spirv/clip_distance.h"
+#include "spirv/descriptor_sets.h"
+#include "spirv/int64.h"
+#include "spirv/vertex_inputs.h"
 
 #include <algorithm>
 #include <array>
@@ -226,7 +226,7 @@ struct VulkanLayerState {
   // the device is made; without them the vertex modules are retyped (TypedVertexModule).
   std::atomic<bool> scaled_vertex{true};
   // The device has no 64-bit integers in shaders (shaderInt64; Qualcomm's own driver): the modules that make
-  // their buffer addresses of them are rewritten for pairs of 32-bit ones (spirv_int64.h).
+  // their buffer addresses of them are rewritten for pairs of 32-bit ones (spirv/int64.h).
   std::atomic<bool> lower_int64{false};
   std::atomic<uint64_t> lowered{0}, not_lowered{0};
   // Qualcomm's own driver (VK_DRIVER_ID_QUALCOMM_PROPRIETARY).
@@ -239,7 +239,7 @@ struct VulkanLayerState {
   std::atomic<bool> no_clip_distance{false};
   std::atomic<uint64_t> unclipped{0};
   // The device's limits do not take the bindless heaps (the Mali-G52): the recompiled modules are rewritten for
-  // a set of each draw's own textures (spirv_descriptor_sets.h, GpuBackend::DrawTextureSet).
+  // a set of each draw's own textures (spirv/descriptor_sets.h, GpuBackend::DrawTextureSet).
   std::atomic<bool> per_draw_textures{false};
   std::atomic<uint64_t> per_draw_rewritten{0};
   // The device samples ETC2 but not BC: images and views of the BC formats are made in the ETC2/EAC format of
@@ -795,7 +795,7 @@ namespace {
 // the Vulkan format each one stands for. UBYTE4/SHORT2/SHORT4 and the packed
 // 2_10_10_10 arrive in the vertex shader as converted floats.
 // The vertex modules of a device without the scaled vertex formats: the code of each as Plume made it, and the
-// forms of it whose inputs are the integer vectors its attributes are (spirv_vertex_inputs.h), by the kinds of
+// forms of it whose inputs are the integer vectors its attributes are (spirv/vertex_inputs.h), by the kinds of
 // its 32 locations.
 struct VertexModules {
   std::mutex mutex;
@@ -888,7 +888,7 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateShaderModule(VkDevice device, const Vk
     }
   }
   // A device without clip distances (the Mali-G68's driver): the modules lose their gl_ClipDistance output
-  // (spirv_clip_distance.h), which that driver garbled the vertex position over.
+  // (spirv/clip_distance.h), which that driver garbled the vertex position over.
   std::vector<uint32_t> unclipped;
   if (layer.no_clip_distance.load(std::memory_order_relaxed) && edited.pCode &&
       spirv::StripClipDistance(edited.pCode, edited.codeSize / sizeof(uint32_t), unclipped)) {

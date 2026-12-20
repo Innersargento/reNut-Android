@@ -2,7 +2,7 @@
 #include "gpu/core/internal.h"
 #include "platform/guest.h"
 #include "platform/log.h"
-#include "plume/etc2_transcode.h"
+#include "gpu/targets/etc2_transcode.h"
 
 namespace renut::gpu {
 

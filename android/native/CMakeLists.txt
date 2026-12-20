@@ -196,7 +196,7 @@ target_precompile_headers(renut_guest PRIVATE "${RENUT_SRC}/guest/renut_guest_pc
 # tools/shaders/recompile_shaders.sh) are compiled in; their smol-v blob is
 # embedded with .incbin.
 set(RENUT_SHADERS "${RENUT_ROOT}/generated/shaders")
-set_source_files_properties("${RENUT_SRC}/plume/shader_cache_blob.S" PROPERTIES
+set_source_files_properties("${RENUT_SRC}/gpu/draw/shader_cache_blob.S" PROPERTIES
     COMPILE_OPTIONS "-DRENUT_SHADER_BLOB=\"${RENUT_SHADERS}/shader_spirv.smolv\""
     OBJECT_DEPENDS "${RENUT_SHADERS}/shader_spirv.smolv")
 set(RENUT_RUNTIME_SOURCES
@@ -204,12 +204,12 @@ set(RENUT_RUNTIME_SOURCES
     guest/visibility.cpp guest/draw_bind.cpp
     d3d/hooks/layer.cpp d3d/hooks/plume_d3d.cpp d3d/device/state.cpp d3d/device/bound.cpp d3d/device/getters.cpp d3d/sync/fence.cpp d3d/resources/resource.cpp d3d/resources/shader.cpp d3d/resources/microcode.cpp d3d/device/misc.cpp d3d/scene/frame.cpp d3d/scene/swap.cpp d3d/scene/startup.cpp d3d/scene/tiling.cpp d3d/scene/command_buffers.cpp d3d/device/leaves.cpp d3d/device/lists.cpp d3d/hooks/handlers.cpp
     d3d/frontend/lists.cpp d3d/frontend/flush.cpp d3d/frontend/draws.cpp d3d/frontend/commands.cpp d3d/frontend/sync.cpp d3d/frontend/entry.cpp d3d/frontend/report.cpp
-    plume/plume_renderer.cpp plume/presenter.cpp plume/hiz_model.cpp
+    plume/plume_renderer.cpp plume/presenter.cpp gpu/draw/hiz_model.cpp
     gpu/core/context.cpp plume/shaders/depth_resolve.comp.cpp plume/shaders/depth_resolve_ms.comp.cpp plume/shaders/depth_stencil_pack.comp.cpp plume/shaders/patch_expand.comp.cpp plume/shaders/patch_levels.comp.cpp plume/shaders/present.frag.cpp plume/shaders/present.vert.cpp plume/shaders/rect_list.geom.cpp plume/shaders/sgsr2_convert.comp.cpp plume/shaders/sgsr2_depth.comp.cpp plume/shaders/sgsr2_motion.vert.cpp plume/shaders/sgsr2_motion.frag.cpp plume/shaders/sgsr2_upscale.comp.cpp plume/shaders/sgsr2_upscale_rgba8.comp.cpp gpu/draw/draw.cpp gpu/draw/draw_util.cpp gpu/xenos/shader.cpp gpu/draw/hiz.cpp gpu/core/host.cpp
     gpu/exec/native_exec.cpp gpu/core/options.cpp gpu/draw/patches.cpp gpu/draw/pipeline_cache.cpp
     gpu/exec/recorder.cpp gpu/targets/resolve.cpp
     gpu/draw/shaders.cpp gpu/draw/streams.cpp gpu/core/support.cpp gpu/targets/swap.cpp gpu/targets/upscale.cpp
-    gpu/targets/targets.cpp gpu/targets/textures.cpp plume/plume_textures.cpp plume/shader_cache_blob.S
+    gpu/targets/targets.cpp gpu/targets/textures.cpp gpu/targets/plume_textures.cpp gpu/draw/shader_cache_blob.S
     vendor/smolv/smolv.cpp
     # Android only
     platform/runtime_jni.cpp platform/renut_app.cpp platform/android_drivers.cpp platform/audio_threads.cpp platform/audio_output.cpp platform/achievements_bridge.cpp
@@ -220,8 +220,10 @@ list(TRANSFORM RENUT_RUNTIME_SOURCES PREPEND "${RENUT_SRC}/")
 add_library(renut_runtime SHARED ${RENUT_RUNTIME_SOURCES}
     "${RENUT_SHADERS}/shader_cache.cpp" $<TARGET_OBJECTS:renut_guest>)
 # generated/shaders/shader_cache.cpp includes "shader_cache.h" by bare name.
+set_source_files_properties("${RENUT_SHADERS}/shader_cache.cpp" PROPERTIES
+    INCLUDE_DIRECTORIES "${RENUT_SRC}/gpu/draw")
 target_include_directories(renut_runtime PRIVATE "${RENUT_ROOT}/generated/android" "${RENUT_SHADERS}"
-    "${RENUT_SRC}" "${RENUT_SRC}/plume")
+    "${RENUT_SRC}")
 # The SDK's libraries allocate through its own allocator (rex/memory/host.h) and free blocks of other
 # libraries with it, so the app's library takes the same operator new and delete (the SDK's own helper).
 rexglue_link_host_allocator(renut_runtime)

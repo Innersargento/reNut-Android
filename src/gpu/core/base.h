@@ -12,13 +12,13 @@
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
-#include "plume/plume_textures.h"
+#include "gpu/targets/plume_textures.h"
 #include "plume_vulkan.h"
-#include "plume/shader_cache.h"
-#include "plume/xenos_ucode_key.h"
+#include "gpu/draw/shader_cache.h"
+#include "gpu/xenos/xenos_ucode_key.h"
 #include "vendor/smolv/smolv.h"
-#include "plume/spirv_descriptor_sets.h"
-#include "plume/hiz_model.h"
+#include "plume/spirv/descriptor_sets.h"
+#include "gpu/draw/hiz_model.h"
 
 #include <pthread.h>
 #include <thread>

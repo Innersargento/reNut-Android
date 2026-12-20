@@ -20,7 +20,9 @@ gpu/            the GPU backend that runs those lists on Plume (renut::gpu)
   draw/         draws, streams, pipelines and their cache, shaders, patches, Hi-Z
   targets/      render targets, resolves, textures, the swap
   xenos/        microcode analysis, interpreter (on the SDK's rex::xenos::ucode)
-plume/          the Plume renderer glue: swapchain, textures, frame pacing, host shaders
+plume/          the Plume renderer glue: Vulkan device/layer, presenter/swapchain, frame pacing
+  spirv/        SPIR-V rewriters used by the Vulkan layer (clip distance, int64, vertex inputs, per-draw sets)
+  shaders/      host shaders compiled to SPIR-V
 guest/          what is done to the recompiled game: kernel overrides, fixes, cheats
 platform/       Android: JNI, the RenutApp (a rex::app::TitleApp), the drivers it gives the SDK (window, AAudio,
                 touch controller; android_drivers.cpp), settings.h, ADPF, users, text input, Vulkan loader

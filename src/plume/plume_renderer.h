@@ -53,7 +53,7 @@ void PlumeAttachmentWritesBarrier(void* command_buffer);
 std::string PlumeDriverText();
 // Whether the device's limits leave out the bindless texture heaps (the Mali-G52: four bound sets, 256 textures
 // a stage): each draw then binds a set of its own textures, and the layer rewrites the recompiled modules for it
-// (spirv_descriptor_sets.h). Known once the renderer has started.
+// (spirv/descriptor_sets.h). Known once the renderer has started.
 bool PlumePerDrawTextures();
 // Images and views of the BC formats are made in the ETC2/EAC format of the same block size, for a Mali that
 // samples ETC2 but not BC (the GPU backend transcodes the blocks: etc2_transcode.h). Set before any is made.

@@ -140,7 +140,7 @@ class GpuBackend final {
   // Per-draw textures (PlumePerDrawTextures: a device whose limits leave out the heaps, the Mali-G52). The
   // four heaps above are never bound, only copied from: each draw binds set 0 of its own 32 2D, 3D and cube
   // textures and 32 samplers in fetch-slot order, its shared block holds the slot numbers where the heap
-  // indices were, and the constants are set 1 (spirv_descriptor_sets.h rewrites the modules to match).
+  // indices were, and the constants are set 1 (plume/spirv/descriptor_sets.h rewrites the modules to match).
   bool per_draw_textures_ = false;
   uint32_t ConstantSet() const {
     return per_draw_textures_ ? spirv::kPerDrawConstantSet : spirv::kCompiledConstantSet;
