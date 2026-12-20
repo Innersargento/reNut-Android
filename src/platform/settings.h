@@ -34,17 +34,9 @@ class Settings final : public rex::SettingOwner {
                "terrain and ask to be pulled toward the camera; without it they fight the surface under "
                "them for depth and flicker (the pier). 100 is the offset as the game gives it, which left the pier's "
                "marks flickering; 1600 stopped it (tested on the device, 24/10). Followed live.", rex::Range{0, 1600});
-  REX_SETTING(bool, plume_decal_log, false,
-              "Debug: log each distinct state of the draws that ask for a polygon offset (shaders, depth "
-               "function, the offset asked and the bias given to Vulkan) and a count every 300 frames. "
-               "Followed live.");
   REX_SETTING(bool, plume_no_shadows, false,
               "Drop the shadow casters (depth-only draws into the shadow maps): the scene is drawn "
                "without shadows.");
-  REX_SETTING(bool, plume_draw_callers, false,
-              "Debug: tag each draw with the host stack of the game code that made it, and log every 600 "
-               "frames the callers with the most draws and Hi-Z culls (tools/draw_callers.py names them). "
-               "Followed live; slows the game a little while on.");
   REX_SETTING(bool, plume_ui_depth_fix, true,
               "A draw that tests depth LESS or LESS_EQUAL under a reversed viewport (z scale -1, offset 1) is drawn "
                "without the depth test: the scene's depth is cleared to 0 and tested GREATER, so such a test never "

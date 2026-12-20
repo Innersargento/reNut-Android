@@ -317,15 +317,6 @@ inline void Streams::IndexBlocks(std::unordered_multimap<uint32_t, uint64_t>& in
     }
   }
 
-inline template <typename... Args>
-  void Draw::Trace(std::format_string<Args...> format, Args&&... args) {
-    if (trace_) {
-      const std::string line = std::format(format, std::forward<Args>(args)...);
-      std::fwrite(line.data(), 1, line.size(), trace_);
-      std::fputc(10, trace_);
-    }
-  }
-
 inline void Recorder::BindIndexBuffer(RenderBuffer* buffer, RenderFormat format) {
     if (backend.targets.bound_index_buffer_ == buffer && backend.targets.bound_index_format_ == format) return;
     // Vulkan binds an index buffer by offset alone; the size is not used.
@@ -348,7 +339,7 @@ inline RenderCommandList* Recorder::L() {
 inline bool Recorder::OnRecorder() const { return std::this_thread::get_id() == rec_thread_id_; }
 
 inline bool Recorder::RecActive() const {
-    return backend.swap.rec_enabled_ && !backend.draw.sync_draws_ && sync_every_ <= 1 && !backend.draw.trace_;
+    return backend.swap.rec_enabled_;
   }
 
 inline uint32_t Targets::AllocateTextureDescriptor() {

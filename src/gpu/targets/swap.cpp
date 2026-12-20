@@ -8,39 +8,6 @@
 
 namespace renut::gpu {
 
-namespace {
-// renut_plume_draw_callers: the callers of the last 600 frames with the most draws, then the table starts
-// again. The frames are offsets into the runtime library (tools/draw_callers.py).
-void ReportCallers(Draw& draw) {
-  std::vector<std::pair<uint32_t, Draw::CallerStat>> rows(draw.caller_stats_.begin(), draw.caller_stats_.end());
-  draw.caller_stats_.clear();
-  std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.second.draws > b.second.draws; });
-  Draw::CallerStat total;
-  for (const auto& [id, s] : rows) {
-    total.draws += s.draws;
-    total.depth_only += s.depth_only;
-    total.indices += s.indices;
-    total.hiz_tested += s.hiz_tested;
-    total.hiz_no_model += s.hiz_no_model;
-    total.hiz_dropped += s.hiz_dropped;
-    total.hiz_dropped_indices += s.hiz_dropped_indices;
-  }
-  REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume callers: {} distinct, {} draws ({} depth-only), {} indices, hiz tested {} no-model {} dropped {} ({} indices)",
-              rows.size(), total.draws, total.depth_only, total.indices, total.hiz_tested, total.hiz_no_model,
-              total.hiz_dropped, total.hiz_dropped_indices);
-  for (size_t i = 0; i < rows.size() && i < 40; ++i) {
-    const auto& [id, s] = rows[i];
-    uint32_t frames[native_d3d::kCallerFrames] = {};
-    native_d3d::CallerFrames(id, frames);
-    std::string text;
-    for (uint32_t f : frames) text += std::format(" {:X}", f);
-    REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume caller {:08X}: draws {} depth-only {} indices {} hiz tested {} no-model {} dropped {} ({} indices) frames{}",
-                id, s.draws, s.depth_only, s.indices, s.hiz_tested, s.hiz_no_model, s.hiz_dropped,
-                s.hiz_dropped_indices, text);
-  }
-}
-}  // namespace
-
 void Swap::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbuffer_width,
                                       uint32_t frontbuffer_height) {
   auto* renderer = PlumeRenderer::Get();
@@ -52,7 +19,6 @@ void Swap::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbuffer_width,
   native_d3d::NativeReport(backend.swaps_, backend.lists.native_draws_, backend.lists.native_bad_,
                            [this] { return backend.targets.SurfaceReport(); });
   backend.recorder.FlushDeferred();
-  if (skin_log_ && backend.swaps_ == 930) backend.resolve.LogSkinned();
   // The draws whose pipeline was not ready over the last 300 frames, when there were any.
   if (backend.swaps_ % 300 == 0) {
     static uint64_t last_waits = 0;
@@ -63,9 +29,6 @@ void Swap::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbuffer_width,
                       waits);
     }
     last_waits = backend.stats_.pipeline_waits;
-  }
-  if (backend.draw.validate_windows_ && backend.swaps_ % 60 == 0) {
-    REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume validation at swap {}: {} ranges compared, {} stale", backend.swaps_, backend.resolve.validate_ranges_, backend.resolve.validate_stale_);
   }
   // Before anything is picked for presenting: the one that is moves on to
   // COPY_SOURCE below, which is a transition of its own.
@@ -112,26 +75,6 @@ void Swap::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbuffer_width,
   }
   snap_taken_ = false;
   snap_seen_ = 0;
-  frame_draw_ = 0;
-  // A traced frame also copies every exported range aside, written out below
-  // once the frame has run, next to the guest bytes it started from.
-  std::unique_ptr<RenderBuffer> export_dump;
-  std::vector<std::pair<uint64_t, const ExportRange*>> export_dump_at;
-  if (backend.draw.trace_ && !backend.streams.exports_.empty()) {
-    uint64_t total = 0;
-    for (const auto& [key, range] : backend.streams.exports_) total += range.size;
-    if (total <= (16u << 20)) export_dump = backend.device_->createBuffer(RenderBufferDesc::ReadbackBuffer(total));
-    if (export_dump) {
-      backend.streams.ExportBarrier();
-      uint64_t at = 0;
-      for (const auto& [key, range] : backend.streams.exports_) {
-        backend.recorder.L()->copyBufferRegion(RenderBufferReference(export_dump.get(), at),
-                                RenderBufferReference(range.buffer.get(), 0), range.size);
-        export_dump_at.emplace_back(at, &range);
-        at += range.size;
-      }
-    }
-  }
   backend.streams.RecordWritebacks();
   // FlushImagesForNextFrame already closed any open pass with its barriers.
   backend.recorder.L()->end();
@@ -175,77 +118,9 @@ void Swap::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbuffer_width,
     snap_dump_.reset();
     REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume snapshot written ({}x{}, format {})", snap_width_, snap_height_, uint32_t(snap_format_));
   }
-  if (depth_dump_ && renderer) {
-    renderer->WaitForAllSlots();
-    const std::string root = backend.miss_dump_directory_.substr(0, backend.miss_dump_directory_.rfind('/'));
-    const uint32_t bytes = depth_dump_format_ == uint32_t(RenderFormat::R32G32_FLOAT) ? 8 : 4;
-    if (FILE* file = std::fopen((root + "/plume-depth.f32").c_str(), "wb")) {
-      std::fprintf(file, "%u %u %u %u %llu %llu\n", depth_dump_w_, depth_dump_h_, depth_dump_row_, bytes,
-                   (unsigned long long)depth_dump_generation_, (unsigned long long)depth_dump_frame_);
-      std::fwrite(depth_dump_->map(), 1, size_t(depth_dump_row_) * depth_dump_h_ * bytes, file);
-      depth_dump_->unmap();
-      std::fclose(file);
-    }
-    std::remove((root + "/plume-depth-dump").c_str());
-    depth_dump_ps_ = 0;
-    depth_dump_.reset();
-    REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume depth resolve written ({}x{}, {} bytes a texel)", depth_dump_w_, depth_dump_h_, bytes);
-  }
   const uint64_t cpu_now = ThreadCpuMicroseconds();
   if (cpu_at_swap_) backend.stats_.cp_cpu_us += cpu_now - cpu_at_swap_;
   cpu_at_swap_ = cpu_now;
-  if (backend.draw.trace_) {
-    backend.draw.Trace("swap front={:08X} {}x{} found={}", frontbuffer_ptr, frontbuffer_width, frontbuffer_height,
-          source != nullptr);
-    for (auto& [key, target] : backend.targets.targets_) {
-      backend.draw.Trace("  target base={:X} fmt={} depth={} {}x{}", key & 0xFFF, (key >> 12) & 0xF, (key >> 16) & 1,
-            target.width, target.height);
-    }
-    for (const auto& [key, r] : backend.targets.resolved_) {
-      backend.draw.Trace("  resolved {:08X} host={}x{} f{} guest={}x{}/{} gen={} frame={}", uint32_t(key),
-            r.width, r.height, uint32_t(r.format), r.guest_pitch, r.guest_height, r.guest_bpp,
-            r.generation, r.written_frame);
-    }
-    for (const TracedStream& t : traced_streams_) {
-      const auto* now = renut::host::Physical<const uint8_t*>(t.address);
-      uint32_t changed = 0, first = UINT32_MAX;
-      for (uint32_t i = 0; i < t.bytes.size(); i += 4) {
-        if (std::memcmp(now + i, t.bytes.data() + i, 4)) {
-          ++changed;
-          first = std::min(first, i);
-        }
-      }
-      if (changed) {
-        backend.draw.Trace("  stale draw #{} stream{} {:08X}+{:X}: {} of {} dwords changed since, first at +{:X}", t.draw,
-              t.stream, t.address, t.bytes.size(), changed, t.bytes.size() / 4, first);
-      }
-    }
-    traced_streams_.clear();
-    std::fclose(backend.draw.trace_);
-    backend.draw.trace_ = nullptr;
-    traced_cascade_ps_.clear();
-    REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume frame trace written");
-    if (export_dump && renderer && !backend.miss_dump_directory_.empty()) {
-      renderer->WaitForAllSlots();
-      const std::string directory =
-          backend.miss_dump_directory_.substr(0, backend.miss_dump_directory_.rfind('/')) + "/" + trace_dump_name_;
-      renutMakeDirectory(directory);
-      const auto* data = static_cast<const uint8_t*>(export_dump->map());
-      for (const auto& [at, range] : export_dump_at) {
-        const std::string name = std::format("{}/{:08X}", directory, range->base);
-        if (FILE* file = std::fopen((name + ".gpu").c_str(), "wb")) {
-          std::fwrite(data + at, 1, range->size, file);
-          std::fclose(file);
-        }
-        if (FILE* file = std::fopen((name + ".guest").c_str(), "wb")) {
-          std::fwrite(renut::host::Physical<const uint8_t*>(range->base), 1, range->size, file);
-          std::fclose(file);
-        }
-      }
-      export_dump->unmap();
-      REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume wrote {} exported ranges", export_dump_at.size());
-    }
-  }
   ++backend.swaps_;
   if (g_predict.queued.load(std::memory_order_relaxed)) backend.pipelines.PredictPipelines();
   // The settings that can change while the game runs are cvars, read here each
@@ -295,19 +170,6 @@ void Swap::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbuffer_width,
     SavePlumePipelineCache();
     backend.no_shadows_ = renut::GetSettings().plume_no_shadows.Get();
     backend.no_bloom_ = renut::GetSettings().plume_no_bloom.Get();
-    {
-      const bool callers = renut::GetSettings().plume_draw_callers.Get();
-      backend.draw.caller_trace_ = callers;
-      native_d3d::g_draw_callers.store(callers, std::memory_order_relaxed);
-      static uint64_t next_report = 0;
-      if (callers && backend.swaps_ >= next_report) {
-        if (next_report) ReportCallers(backend.draw);
-        next_report = backend.swaps_ + 600;
-      } else if (!callers) {
-        next_report = 0;
-        backend.draw.caller_stats_.clear();
-      }
-    }
     const int adaptive = std::clamp(renut::GetSettings().plume_adaptive_patches.Get(), 0, 1);
     if (uint32_t(adaptive) != adaptive_mode_) {
       REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume adaptive patches {}", adaptive ? "on" : "off");

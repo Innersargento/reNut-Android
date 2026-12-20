@@ -97,7 +97,6 @@ void Streams::DropKept(KeptStream& kept) {
   ++kept.drops;
   kept.dropped_frame = backend.swaps_;
   ++backend.stats_.kept_drops;
-  ++backend.resolve.kept_drop_events_;
 }
 
 void Streams::DrainWatchHits() {
@@ -525,7 +524,6 @@ bool Streams::BindStream(uint32_t address, uint32_t size, xenos::Endian endian,
       buffer = range.buffer.get();
       offset = address - range.base;
       ++backend.stats_.export_reads;
-      backend.draw.Trace("  stream {:08X}+{:X} from export {:08X}+{:X}", address, size, range.base, range.size);
       return true;
     }
     if (range.base < address + size && address < range.base + range.size) overlapping.push_back(&range);

@@ -126,10 +126,9 @@ constexpr uint32_t kIndexBuffer = 12436, kRecording = 13516;
 constexpr uint32_t kPrimitiveSplit = 0x82004EB8;
 
 
-// Every native draw's serial (the draw record's last word, for traces).
+// Every native draw's serial (the draw record's last word).
 inline std::atomic<uint32_t> g_draw_serial{0};
-// The draw record's last word: the counter, or with g_draw_callers the id of the call's host stack.
-uint32_t DrawSerial();
+inline uint32_t DrawSerial() { return g_draw_serial.fetch_add(1, std::memory_order_relaxed) + 1; }
 
 // Calls per Direct3D function, for the report.
 inline thread_local uint32_t t_function = 0;  // the Direct3D function this thread is in

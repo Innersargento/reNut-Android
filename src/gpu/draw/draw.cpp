@@ -77,29 +77,8 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   const auto edram_mode = xenos::EDRAMMode(backend.lists.draw_mode_);
   if (edram_mode == xenos::EDRAMMode::kCopy) return true;  // resolves are records
   ++backend.stats_.draws;
-  const uint32_t draw_index = backend.swap.frame_draw_++;
-  if (draw_index >= backend.swap.drawskip_first_ && draw_index < backend.swap.drawskip_end_) return true;
-  for (const ConstOverride& o : backend.swap.const_overrides_) {
-    if (o.bool_word) {
-      uint32_t& word = backend.state_.bools[o.reg];
-      word = (word | o.set) & ~o.clear;
-      continue;
-    }
-    const uint32_t at = (o.pixel ? DrawState::kPixelConstants : 0u) + o.reg * 4;
-    std::memcpy(&backend.state_.float_constants[at], o.value, sizeof(o.value));
-    MarkConstantsWritten(kStateConstantsFirst + at, 4);
-  }
 
   auto* vs = static_cast<HostShader*>(backend.active_vertex_shader());
-  if (trace_ && (!vs || !vs->entry)) {
-    const auto dc = draw_util::GetNormalizedDepthControl(regs, edram_mode);
-    Trace("dropped vs={:016X} prim={} n={} mode={} rt0={:X} ds={:X} z={}{}{} f{} colormask={:X}",
-          vs ? vs->ucode_data_hash() : 0, uint32_t(prim_type), index_count, uint32_t(edram_mode),
-          backend.targets.native_surfaces_[0].object, backend.targets.native_surfaces_[4].object,
-          dc.z_enable ? "t" : "",
-          dc.z_write_enable ? "w" : "", dc.stencil_enable ? "s" : "", uint32_t(dc.zfunc),
-          regs.color_mask.value);
-  }
   if (!vs || !vs->entry) {
     ++backend.stats_.no_vs;
     if (vs) {
@@ -119,12 +98,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     return true;
   }
   if (!color_pass) ps = nullptr;
-  CallerStat* caller = caller_id_ ? &caller_stats_[caller_id_] : nullptr;
-  if (caller) {
-    ++caller->draws;
-    caller->indices += index_count;
-    caller->depth_only += !color_pass;
-  }
   if (!vs->compiled) vs->compiled = backend.pipelines.store_->Build(backend.device_, vs->entry, true);
   if (ps && !ps->compiled) ps->compiled = backend.pipelines.store_->Build(backend.device_, ps->entry, false);
   if (!vs->compiled || (ps && !ps->compiled)) {
@@ -196,12 +169,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
           "tools/shaders/domain-shaders.txt)",
           vs->entry->hash);
     }
-    // The patches Plume could not tessellate go through here: the shader and
-    // the tessellation mode say which.
-    Trace("dropped prim={} n={} vs={:016X} ps={:016X} tess={} indexed={}", uint32_t(prim_type),
-          index_count, vs->entry->hash, ps ? ps->entry->hash : 0,
-          uint32_t(regs.hos_cntl.tess_mode),
-          uint32_t(regs.draw_initiator.source_select));
     return true;
   }
   if (rect_list && !rect_list_gs_) {
@@ -215,24 +182,13 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   // dropped draw would have fetched are fetched by the draws that remain: only
   // mesh draws (triangles through a vertex model) are ever dropped, never the
   // full-screen passes that read the scene's copies.
-  if (backend.hiz.mode_ && !trace_ && !backend.recorder.bind_skip_ && !sync_draws_ && !patch_list && !rect_list &&
-      !point_list && vs->compiled && (!debug_shader_ || (vs->entry->hash != debug_shader_ &&
-                                                          (!ps || ps->entry->hash != debug_shader_)))) {
+  if (backend.hiz.mode_ && !patch_list && !rect_list && !point_list && vs->compiled) {
     // One call in 16 is timed (the clock reads are a cost of their own).
     const bool timed = (++hiz_timer_phase_ & 15) == 0;
     backend.hiz.hiz_stage_timing_ = timed;
     std::chrono::steady_clock::time_point cull_start;
     if (timed) cull_start = std::chrono::steady_clock::now();
-    const uint64_t no_model_before = backend.stats_.hiz_no_model[color_pass ? 1 : 0];
     const bool dropped = backend.hiz.HizCullDraw(*vs, prim_type, index_count, index_buffer_info, color_pass);
-    if (caller) {
-      ++caller->hiz_tested;
-      caller->hiz_no_model += backend.stats_.hiz_no_model[color_pass ? 1 : 0] != no_model_before;
-      if (dropped) {
-        ++caller->hiz_dropped;
-        caller->hiz_dropped_indices += index_count;
-      }
-    }
     if (timed) {
       backend.stats_.hiz_cull_ns += 16 * uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                               std::chrono::steady_clock::now() - cull_start).count());
@@ -244,8 +200,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   }
   // Render targets.
   const uint32_t pitch = backend.targets.SurfacePitch();
-  if (!pitch) return backend.shaders.Drop("no pitch", vs, ps);
-  const uint32_t height = std::clamp<uint32_t>(regs.window_scissor_br.br_y, 16, 4096);
+  if (!pitch) return true;
   const uint32_t color_mask = regs.color_mask.value;
   std::array<Target*, 4> colors{};
   uint32_t color_count = 0;
@@ -280,7 +235,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
       }
     }
   }
-  if (!color_count && !depth) return backend.shaders.Drop("no color or depth", vs, ps);
+  if (!color_count && !depth) return true;
   // The samples of the pass: every attachment of a framebuffer has the same count (a pass bound to the scene's MSAA
   // colour and the single-sample depth, or the other way round, would be invalid Vulkan).
   const uint32_t pass_samples = color_count ? colors[0]->samples : depth->samples;
@@ -300,10 +255,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   if (backend.targets.reflection_off_ && ((color_count && colors[0]->reflection) || (depth && depth->reflection))) {
     return true;
   }
-  // Debug (plume-bind 16): drop depth-only draws - the shadow casters - to
-  // price them.
-  if ((backend.recorder.bind_skip_ & 16) && !color_count) return true;
-  // files/plume-shadowmin: a shadow caster with fewer indices than this casts
+  // renut_plume_shadow_min_indices: a shadow caster with fewer indices than this casts
   // no shadow. Only depth-only draws that write depth into a target that is not
   // the screen's: a stencil mark, a memory export or the scene's own depth is
   // never dropped. Off (0) by default.
@@ -390,23 +342,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     }
     if (found && found->descriptor) {
       Resolved& r = *found;
-      if (backend.swap.depth_dump_ps_ && !backend.swap.depth_dump_ && r.depth && !r.alias && r.texture && ps &&
-          ps->entry->hash == backend.swap.depth_dump_ps_) {
-        const uint32_t bytes = r.format == RenderFormat::R32G32_FLOAT ? 8 : 4;
-        backend.swap.depth_dump_row_ = (r.width + 63) & ~63u;
-        backend.swap.depth_dump_ = backend.device_->createBuffer(RenderBufferDesc::ReadbackBuffer(uint64_t(backend.swap.depth_dump_row_) * r.height * bytes));
-        if (backend.swap.depth_dump_) {
-          backend.targets.Transition(r.texture.get(), r.layout, RenderTextureLayout::COPY_SOURCE);
-          CopyTextureToBuffer(backend.recorder.L(), backend.swap.depth_dump_.get(), r.texture.get(), r.width, r.height, backend.swap.depth_dump_row_, 0, 0,
-                              nullptr);
-          backend.targets.Transition(r.texture.get(), r.layout, RenderTextureLayout::SHADER_READ);
-          backend.swap.depth_dump_w_ = r.width;
-          backend.swap.depth_dump_h_ = r.height;
-          backend.swap.depth_dump_format_ = uint32_t(r.format);
-          backend.swap.depth_dump_generation_ = r.generation;
-          backend.swap.depth_dump_frame_ = r.written_frame;
-        }
-      }
       const uint32_t fw = uint32_t((uint64_t(fetch.size_2d.width + 1) * r.scale + kScaleFull - 1) / kScaleFull);
       const uint32_t fh = uint32_t((uint64_t(fetch.size_2d.height + 1) * r.scale + kScaleFull - 1) / kScaleFull);
       // A depth resolve goes through a view that repeats the depth (see
@@ -423,7 +358,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
       const bool stencil_first = fetch.format == xenos::TextureFormat::k_8_8_8_8;
       bool constant_lane = false;
       for (uint32_t lane = 0; lane < 4; ++lane) constant_lane |= ((swizzle >> (3 * lane)) & 7) >= 4;
-      const bool color_view = !depth_view && constant_lane && color_resolve_swizzle_;
+      const bool color_view = !depth_view && constant_lane;
       if (fw < r.width || fh < r.height) {
         texture_descriptor[slot] = backend.targets.FittedResolved(r, std::min(fw, r.width), std::min(fh, r.height));
         if ((depth_view || color_view) && texture_descriptor[slot]) {
@@ -452,120 +387,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     }
   }
 
-  if (skip_shader_ && (vs->entry->hash == skip_shader_ || (ps && ps->entry->hash == skip_shader_))) {
-    return true;
-  }
-  if (backend.swap.arm_) {
-    const uint64_t ps_hash = ps ? ps->entry->hash : 0;
-    if (arm_target_) {
-      if ((vs->entry->hash == arm_target_ || ps_hash == arm_target_) && backend.swap.arm_new_.empty()) {
-        backend.swap.arm_new_.emplace_back(vs->entry->hash, ps_hash);
-      }
-    } else if (backend.swap.arm_pairs_.insert(vs->entry->hash * 0x9E3779B97F4A7C15ull ^ ps_hash).second && !backend.swap.arm_learn_) {
-      backend.swap.arm_new_.emplace_back(vs->entry->hash, ps_hash);
-    }
-  }
-  if (trace_) {
-    std::string line = std::format("draw #{} vs={:016X} ps={:016X} prim={} n={} mode={} pitch={} h={} cc={:X} cm={:X} bm={:X}",
-                                   draw_index,
-                                   vs->entry->hash, ps ? ps->entry->hash : 0, uint32_t(prim_type),
-                                   index_count, uint32_t(edram_mode), pitch, height,
-                                   regs.color_control.value, color_mask, uint32_t(0));
-    for (uint32_t i = 0; i < color_count; ++i) {
-      const auto& rt = backend.targets.native_surfaces_[i];
-      line += std::format(" rt{}={:X}/f{}", i, rt.object, (rt.info >> 16) & 0xF);
-    }
-    if (depth) {
-      line += std::format(" ds={:X}/f{} z={}{}{} f{}", backend.targets.native_surfaces_[4].object,
-                          (backend.targets.native_surfaces_[4].info >> 16) & 1,
-                          depth_control.z_enable ? "t" : "", depth_control.z_write_enable ? "w" : "",
-                          depth_control.stencil_enable ? "s" : "", uint32_t(depth_control.zfunc));
-    }
-    for (uint32_t slot = 0; slot < 32; ++slot) {
-      xenos::TextureFetch fetch = regs.GetTextureFetch(slot);
-      if (fetch.type != xenos::FetchConstantType::kTexture || !fetch.base_address) continue;
-      uint32_t t_base, t_mip, t_top, t_last;
-      gfx::GetSubresourcesFromFetchConstant(fetch, nullptr, nullptr, nullptr, &t_base,
-                                                          &t_mip, &t_top, &t_last);
-      line += std::format(
-          " t{}={:08X}/f{}/{}x{}/d{}/L{}-{}/c{}{}{}/f{}{}{}/a{}/b{}{}{}/sw{:03X}", slot,
-          fetch.base_address << 12,
-          uint32_t(fetch.format), fetch.size_2d.width + 1, fetch.size_2d.height + 1,
-          uint32_t(fetch.dimension), t_top, t_last, uint32_t(fetch.clamp_x),
-          uint32_t(fetch.clamp_y), uint32_t(fetch.clamp_z), uint32_t(fetch.mag_filter),
-          uint32_t(fetch.min_filter), uint32_t(fetch.mip_filter), uint32_t(fetch.aniso_filter),
-          int32_t(fetch.lod_bias),
-          fetch.stacked ? std::format("/s{}", uint32_t(fetch.size_2d.stack_depth) + 1) : "",
-          FindResolved(fetch.base_address << 12) ? "/R" : "", uint32_t(fetch.swizzle) & 0xFFF);
-    }
-    Trace("{}", line);
-    Trace("  depthcontrol={:08X} stencilrefmask={:08X} bf={:08X} sqconst vs={:08X} ps={:08X} bool={:08X}.{:08X}.{:08X}.{:08X}.{:08X}.{:08X}.{:08X}.{:08X}",
-          regs.depth_control.value, regs.stencil_ref_mask.value,
-          regs.stencil_ref_mask_bf.value, regs.sq_vs_const.value, regs.sq_ps_const.value,
-          regs.bools[0], regs.bools[1], regs.bools[2], regs.bools[3], regs.bools[4], regs.bools[5], regs.bools[6],
-          regs.bools[7]);
-    Trace("  raster mode={:08X} clip={:08X} offset=({},{},{},{}) blend={:08X} constants=({},{},{},{}) alpha={}",
-          regs.raster.value, regs.clip_cntl.value,
-          regs.poly_offset_front_scale, regs.poly_offset_front_offset, regs.poly_offset_back_scale,
-          regs.poly_offset_back_offset, regs.blend_control0.value, regs.blend_color[0], regs.blend_color[1],
-          regs.blend_color[2], regs.blend_color[3], regs.alpha_ref);
-    // What a stacked fetch is actually handed: the pixel shader constants,
-    // among them the one whose Z picks the slice.
-    if (ps) {
-      bool stacked = false;
-      for (uint32_t slot = 0; slot < 32; ++slot) {
-        xenos::TextureFetch fetch = regs.GetTextureFetch(slot);
-        stacked = stacked || (fetch.type == xenos::FetchConstantType::kTexture && fetch.stacked &&
-                              fetch.base_address);
-      }
-      if (stacked) {
-        std::string constants;
-        for (uint32_t i = 0; i < 4; ++i) {
-          constants += std::format(" c{}=({},{},{},{})", i,
-                                   regs.PixelFloat(i * 4 + 0),
-                                   regs.PixelFloat(i * 4 + 1),
-                                   regs.PixelFloat(i * 4 + 2),
-                                   regs.PixelFloat(i * 4 + 3));
-        }
-        Trace("  ps{:016X}{}", ps->entry->hash, constants);
-      }
-      // A material that samples the shadow cascades (depth resolves in slots
-      // 13-15) picks one by view depth, so the split shows up on the ground as
-      // a straight screen line. Its constants, once per shader and frame, give
-      // where the splits fall and how each cascade is addressed.
-      bool cascades = false;
-      for (uint32_t slot = 13; slot < 16; ++slot) {
-        xenos::TextureFetch fetch = regs.GetTextureFetch(slot);
-        const auto format = xenos::TextureFormat(uint32_t(fetch.format));
-        cascades = cascades || (fetch.type == xenos::FetchConstantType::kTexture && fetch.base_address &&
-                                (format == xenos::TextureFormat::k_24_8 ||
-                                 format == xenos::TextureFormat::k_24_8_FLOAT ||
-                                 format == xenos::TextureFormat::k_16_FLOAT));
-      }
-      // <files>/plume-trace-ps names one more pixel shader (hex) whose
-      // constants go into the trace at every draw, band by band.
-      const bool chosen = trace_ps_ && ps->entry->hash == trace_ps_;
-      if (chosen || (cascades && backend.swap.traced_cascade_ps_.insert(ps->entry->hash).second)) {
-        std::string constants;
-        for (uint32_t i = 0; i < 256; ++i) {
-          float c[4];
-          for (uint32_t j = 0; j < 4; ++j) c[j] = regs.PixelFloat(i * 4 + j);
-          if (!c[0] && !c[1] && !c[2] && !c[3]) continue;
-          constants += std::format(" c{}=({},{},{},{})", i, c[0], c[1], c[2], c[3]);
-        }
-        Trace("  psconst ps{:016X}{}", ps->entry->hash, constants);
-      }
-    }
-    const auto* declared = g_shaderInputElements + vs->entry->inputElementOffset;
-    for (uint32_t i = 0; i < vs->entry->inputElementCount; ++i) {
-      const auto& e = declared[i];
-      if (size_t(e.fetchAddress) * 3 + 2 >= vs->ucode_dword_count()) continue;
-      const auto* f = vs->ucode_dwords() + size_t(e.fetchAddress) * 3;
-      Trace("  fetch L{} @{} {:08X} {:08X} {:08X} exp={}", e.location, e.fetchAddress,
-            f[0], f[1], f[2], int32_t(f[1] << 2) >> 26);
-    }
-  }
-
   // Constants: the guest register file, exactly as the recompiled shaders
   // address it (vertex c0..c255, pixel c256..c511 as their c0..c255).
   // The block is assembled here and only goes into the ring once it is whole,
@@ -575,15 +396,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   // exports, point sizes and clip planes), and what an earlier draw left in the
   // others keeps the second half the same from draw to draw.
   uint8_t* sh = shared_built_;
-  // plume-debug-shader mode 16 points every 2D fetch but slot 0 at white, 32
-  // only slot 0: which texture of a draw takes its output away.
-  if (debug_shader_ && (vs->entry->hash == debug_shader_ || (ps && ps->entry->hash == debug_shader_))) {
-    if (debug_mode_ & 16) {
-      for (uint32_t i = 1; i < 32; ++i) texture_descriptor[i] = 0;
-    }
-    if (debug_mode_ & 32) texture_descriptor[0] = 0;
-  }
-  for (uint32_t mask = backend.swap.white_slots_; mask; mask &= mask - 1) texture_descriptor[__builtin_ctz(mask)] = 0;
   texture_set_ = VK_NULL_HANDLE;
   if (backend.per_draw_textures_) {
     // The draw's own set holds slot i's texture at element i, so what the shaders index by is the slot.
@@ -650,7 +462,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   std::array<RenderBuffer*, 17> slot_buffers{};
   std::array<uint32_t, 17> slot_sizes{};
   std::array<bool, 17> slot_used{};
-  uint32_t swapped[7] = {};  // texcoord, normal, binormal, tangent, blendweight, position, blendindices
   uint32_t input_remap[RENUT_INPUT_REMAP_COUNT] = {};
   uint32_t packed_inputs = 0, int_inputs = 0;
   bool r11g11b10_normals = false;
@@ -662,12 +473,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     if (fetch.type != xenos::FetchConstantType::kVertex) continue;
     uint64_t offset;
     RenderBuffer* buffer;
-    Trace("  stream{} {:08X}+{:X} e{}", stream, fetch.address << 2, fetch.size << 2, uint32_t(fetch.endian));
-    if (trace_ && fetch.size && (fetch.size << 2) <= (1u << 20)) {
-      const auto* guest = renut::host::Physical<const uint8_t*>(fetch.address << 2);
-      backend.swap.traced_streams_.push_back({backend.swap.frame_draw_ - 1, stream, uint32_t(fetch.address << 2),
-                                 std::vector<uint8_t>(guest, guest + (fetch.size << 2))});
-    }
     // A stream with format 17 vectors the input assembler hands to the shader
     // (see RepackFormat17) is copied for this draw with those moved into the
     // layout the shader decodes.
@@ -701,13 +506,12 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
         memo.words[0] == constant_words[0] && memo.words[1] == constant_words[1] &&
         memo.native_base == native_stream.base &&
         memo.native_size == native_stream.size && memo.repack_signature == signature &&
-        memo.export_epoch == export_epoch_ && !validate_windows_ &&
-        !sync_draws_ && !trace_) {
+        memo.export_epoch == export_epoch_) {
       buffer = memo.buffer;
       offset = memo.offset;
       bound = memo.bound;
       ++backend.stats_.stream_memo_hits;
-    } else if (PooledStream* pooled = backend.textures.objkeys_ && !validate_windows_ && !sync_draws_ && !trace_
+    } else if (PooledStream* pooled = backend.textures.objkeys_
                                           ? &stream_pool_[((uint64_t(constant_words[0]) * 0x9E3779B97F4A7C15ull) ^
                                                            (uint64_t(constant_words[1]) * 0xC2B2AE3D27D4EB4Full) ^
                                                            native_stream.base ^ signature) %
@@ -730,7 +534,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
         buffer = upload_.get();
         repacked = backend.streams.RepackedStream(fetch.address << 2, fetch.size << 2, fetch.endian, vs->repack[stream].data(),
                                   uint32_t(vs->repack[stream].size()), buffer, offset);
-        if (repacked) Trace("  stream{} repacked: {} format 17 element(s)", stream, vs->repack[stream].size());
       }
       backend.streams.stream_object_ = native_stream;
       bound = repacked || backend.streams.BindStream(fetch.address << 2, fetch.size << 2, fetch.endian, buffer, offset);
@@ -748,7 +551,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
         memo.buffer = bound ? buffer : nullptr;
         memo.offset = offset;
         memo.bound = bound;
-        if (backend.textures.objkeys_ && memo.buffer && !validate_windows_ && !sync_draws_ && !trace_) {
+        if (backend.textures.objkeys_ && memo.buffer) {
           PooledStream& pooled = stream_pool_[((uint64_t(constant_words[0]) * 0x9E3779B97F4A7C15ull) ^
                                                (uint64_t(constant_words[1]) * 0xC2B2AE3D27D4EB4Full) ^
                                                native_stream.base ^ signature) %
@@ -766,117 +569,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     }
   }
   std::memcpy(sh + RENUT_SHARED_STREAMS_OFFSET, streams, sizeof(streams));
-  if (validate_windows_) {
-    for (uint32_t s = 0; s < RENUT_VERTEX_STREAM_COUNT; ++s) {
-      if (!slot_sizes[s] || !slot_buffers[s]) continue;
-      xenos::VertexFetch fetch = regs.GetVertexFetch(s == RENUT_DIRECT_FETCH_STREAM ? 0 : 95 - s);
-      backend.resolve.ValidateRange(std::format("stream{}", s).c_str(), vs->entry->hash, slot_buffers[s], slot_offsets[s],
-                    fetch.address << 2, slot_sizes[s], fetch.endian);
-    }
-  }
-  if (sync_draws_) {
-    // What this draw hands the GPU, kept for the line a failure prints.
-    std::string info = std::format("vs={:016X} ps={:016X} index_count={} streams:", vs->entry->hash,
-                                   ps ? ps->entry->hash : 0, index_count);
-    for (uint32_t s = 0; s < slot_sizes.size(); ++s) {
-      if (!slot_sizes[s]) continue;
-      info += std::format(" {}:{}B/{}@{:X}", s, slot_sizes[s], slot_buffers[s] == upload_.get() ? "ring" : "kept",
-                          s < RENUT_VERTEX_STREAM_COUNT ? streams[s] : 0);
-    }
-    for (uint32_t s = 0; s < RENUT_VERTEX_STREAM_COUNT; ++s) {
-      if (s == RENUT_DIRECT_FETCH_STREAM || !slot_sizes[s] || slot_sizes[s] > 256) continue;
-      xenos::VertexFetch fetch = regs.GetVertexFetch(95 - s);
-      std::vector<uint8_t> bytes(slot_sizes[s]);
-      CopySwapped(bytes.data(), renut::host::Physical<const uint8_t*>(fetch.address << 2), slot_sizes[s],
-                  fetch.endian);
-      info += std::format(" data{}:", s);
-      for (uint32_t i = 0; i + 4 <= bytes.size() && i < 64; i += 4) {
-        float f;
-        std::memcpy(&f, bytes.data() + i, 4);
-        info += std::format(" {:.3g}", f);
-      }
-    }
-    // Whether each kept window still holds what the guest holds: the GPU reads
-    // the window, the checks below read the guest. A window the watch missed
-    // would give the shader another mesh's bytes.
-    for (uint32_t s = 0; s < RENUT_VERTEX_STREAM_COUNT; ++s) {
-      if (s == RENUT_DIRECT_FETCH_STREAM || !slot_sizes[s] || !slot_buffers[s] || slot_buffers[s] == upload_.get()) continue;
-      xenos::VertexFetch fetch = regs.GetVertexFetch(95 - s);
-      std::vector<uint8_t> guest(slot_sizes[s]);
-      CopySwapped(guest.data(), renut::host::Physical<const uint8_t*>(fetch.address << 2), slot_sizes[s], fetch.endian);
-      const auto* window = static_cast<const uint8_t*>(slot_buffers[s]->map());
-      if (!window) continue;
-      uint32_t differ = 0, first = UINT32_MAX;
-      for (uint32_t i = 0; i < guest.size(); ++i) {
-        if (window[slot_offsets[s] + i] != guest[i]) {
-          if (first == UINT32_MAX) first = i;
-          ++differ;
-        }
-      }
-      slot_buffers[s]->unmap();
-      if (differ) {
-        info += std::format(" STALE{}[{}B differ of {}, first at {}]", s, differ, guest.size(), first);
-        ++backend.recorder.sync_stale_streams_;
-      }
-    }
-    // What the integer attributes hold over the vertices this draw names: a
-    // blend index past the palette is a read past the stream, which the Mali
-    // faults on (the stream is read through a device address).
-    if (!patch_list && vs->compiled) {
-      std::vector<uint32_t> used;
-      const bool indexed = index_buffer_info && index_buffer_info->guest_base;
-      if (indexed) {
-        const bool is32 = index_buffer_info->format == xenos::IndexFormat::kInt32;
-        std::vector<uint8_t> raw(size_t(index_count) * (is32 ? 4 : 2));
-        CopySwapped(raw.data(), renut::host::Physical<const uint8_t*>(index_buffer_info->guest_base),
-                    uint32_t(raw.size()), index_buffer_info->endianness);
-        for (uint32_t i = 0; i < index_count; ++i) {
-          used.push_back(is32 ? reinterpret_cast<const uint32_t*>(raw.data())[i]
-                              : reinterpret_cast<const uint16_t*>(raw.data())[i]);
-        }
-      } else {
-        for (uint32_t i = 0; i < index_count && i < 65536; ++i) used.push_back(i);
-      }
-      uint32_t max_vertex = 0;
-      for (uint32_t v : used) max_vertex = std::max(max_vertex, v);
-      const int32_t base_vertex = int32_t(regs.base_vertex);
-      info += std::format(" max_index={} base={} palette={}", max_vertex, base_vertex, slot_sizes[10] / 64);
-      for (const LiveElement& e : vs->elements) {
-        if (e.normalized || !e.stride || (e.format != 6 && e.format != 25 && e.format != 26)) continue;
-        xenos::VertexFetch fetch = regs.GetVertexFetch(95 - e.slot);
-        if (fetch.size == 0 || (fetch.size << 2) > (4u << 20)) continue;
-        std::vector<uint8_t> stream(fetch.size << 2);
-        CopySwapped(stream.data(), renut::host::Physical<const uint8_t*>(fetch.address << 2),
-                    uint32_t(stream.size()), fetch.endian);
-        const uint32_t width = e.format == 6 ? 1 : 2;
-        const uint32_t count = e.format == 26 ? 4 : (e.format == 25 ? 2 : 4);
-        int32_t lo = INT32_MAX, hi = INT32_MIN;
-        uint32_t outside = 0;
-        for (uint32_t v : used) {
-          const int64_t at = (int64_t(v) + base_vertex) * e.stride + e.offset;
-          if (at < 0 || uint64_t(at) + count * width > stream.size()) {
-            ++outside;
-            continue;
-          }
-          for (uint32_t c = 0; c < count; ++c) {
-            const uint8_t* p = stream.data() + at + c * width;
-            int32_t value;
-            if (width == 1) {
-              value = e.is_signed ? int32_t(int8_t(p[0])) : int32_t(p[0]);
-            } else {
-              uint16_t w;
-              std::memcpy(&w, p, 2);
-              value = e.is_signed ? int32_t(int16_t(w)) : int32_t(w);
-            }
-            lo = std::min(lo, value);
-            hi = std::max(hi, value);
-          }
-        }
-        info += std::format(" L{}[f{} {}..{} outside={}]", e.location, e.format, lo, hi, outside);
-      }
-    }
-    backend.recorder.sync_draw_info_ = std::move(info);
-  }
 
   // Memory export. What a shader exports into is named by the stream
   // constants it was handed - Direct3D's own layout, recognisable by its bit
@@ -904,8 +596,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
           uint64_t(elements) * element_bytes > (32u << 20)) {
         continue;
       }
-      Trace("  eA c{} {:08X} {:08X} {:08X} {:08X} -> {:08X}+{:X} f{}", i, k[0], k[1], k[2], k[3], base,
-            elements * element_bytes, (k[2] >> 8) & 0x3F);
       const uint32_t endian_bits = k[2] & 7;
       ExportRange* range = backend.streams.GetExport(base, elements * element_bytes,
                                      endian_bits <= 3 ? xenos::Endian(endian_bits) : xenos::Endian::k8in32);
@@ -925,13 +615,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     std::memcpy(sh + RENUT_SHARED_EXPORT_OFFSET, ranges, sizeof(ranges));
     ++backend.stats_.export_draws;
     ++backend.patches.export_draws_total_;
-    if (trace_) {
-      std::string line = "  export";
-      for (uint32_t r = 0; r < range_count; ++r) {
-        line += std::format(" {:08X}+{:X}", ranges[r * 4], ranges[r * 4 + 1]);
-      }
-      Trace("{}", line);
-    }
   }
   bool zero_used = false;
   // A patch draw has one input: where in its patch the generated vertex sits.
@@ -992,135 +675,8 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     // difference remapped (see FetchRemap).
     if (location < RENUT_INPUT_REMAP_COUNT) input_remap[location] = element->remap;
   }
-  if (sync_draws_ && !patch_list && vs->compiled && sync_diag_[vs->entry->hash]++ < 1) {
-    // One line per vertex shader: what its fetches can reach, for finding the
-    // draw that reads past a stream (the Mali faults where other GPUs read on).
-    std::string diag = std::format("Renut: Plume draw diag vs={:016X} ps={:016X} count={} indexed={} streams:",
-                                   vs->entry->hash, ps ? ps->entry->hash : 0, index_count,
-                                   index_buffer_info && index_buffer_info->guest_base);
-    for (uint32_t s = 0; s < slot_sizes.size(); ++s) {
-      if (slot_sizes[s]) diag += std::format(" {}:{}B@{:X}", s, slot_sizes[s], s < RENUT_VERTEX_STREAM_COUNT ? streams[s] : 0);
-    }
-    diag += " live:";
-    for (const auto& [k, entry] : vs->live_fetches) {
-      diag += std::format(" #{}(stream {} fmt {} stride {} off {})", k, entry[0] & 0xFF, (entry[0] >> 8) & 0xFF,
-                          entry[1], entry[2]);
-    }
-    // The vertices the draw names, then the extremes of each integer attribute.
-    std::vector<uint32_t> used;
-    if (index_buffer_info && index_buffer_info->guest_base) {
-      const bool is32 = index_buffer_info->format == xenos::IndexFormat::kInt32;
-      std::vector<uint8_t> raw(size_t(index_count) * (is32 ? 4 : 2));
-      CopySwapped(raw.data(), renut::host::Physical<const uint8_t*>(index_buffer_info->guest_base),
-                  uint32_t(raw.size()), index_buffer_info->endianness);
-      for (uint32_t i = 0; i < index_count; ++i) {
-        used.push_back(is32 ? reinterpret_cast<const uint32_t*>(raw.data())[i]
-                            : reinterpret_cast<const uint16_t*>(raw.data())[i]);
-      }
-    } else {
-      for (uint32_t i = 0; i < index_count && i < 65536; ++i) used.push_back(i);
-    }
-    uint32_t max_vertex = 0;
-    for (uint32_t v : used) max_vertex = std::max(max_vertex, v);
-    diag += std::format(" max_index={} base_vertex={} elements:", max_vertex, int32_t(regs.base_vertex));
-    for (const LiveElement& e : vs->elements) {
-      xenos::VertexFetch fetch = regs.GetVertexFetch(95 - e.slot);
-      diag += std::format(" L{}(slot {} fmt {}{} stride {} off {} cap {})", e.location, e.slot, e.format,
-                          e.is_signed ? "s" : "", e.stride, e.offset, e.stride ? (fetch.size << 2) / e.stride : 0);
-      if (e.format != 26 || e.normalized || !e.stride || fetch.size == 0) continue;
-      std::vector<uint8_t> stream(fetch.size << 2);
-      CopySwapped(stream.data(), renut::host::Physical<const uint8_t*>(fetch.address << 2),
-                  uint32_t(stream.size()), fetch.endian);
-      int32_t lo = INT32_MAX, hi = INT32_MIN;
-      for (uint32_t v : used) {
-        const uint64_t at = uint64_t(int64_t(v) + int32_t(regs.base_vertex)) * e.stride + e.offset;
-        if (at + 8 > stream.size()) continue;
-        const int16_t* comps = reinterpret_cast<const int16_t*>(stream.data() + at);
-        for (int c = 0; c < 4; ++c) {
-          lo = std::min<int32_t>(lo, comps[c]);
-          hi = std::max<int32_t>(hi, comps[c]);
-        }
-      }
-      diag += std::format("[int16 range {}..{}]", lo, hi);
-    }
-    REXLOG_CAT_INFO(rex::log::renut, "{}", diag);
-  }
-  if (trace_) {
-    std::string line = "  inputs";
-    for (auto [location, integer] : vs->compiled->inputs) {
-      const LiveElement* e = nullptr;
-      for (const LiveElement& l : vs->elements) {
-        if (l.location == location) e = &l;
-      }
-      if (!e) {
-        line += std::format(" L{}{}=none", location, integer ? "u" : "f");
-        continue;
-      }
-      const auto fetch = regs.GetVertexFetch(95 - e->slot);
-      line += std::format(" L{}{}=u{}.{}/f{}{}{}/s{}+{}/e{}", location, integer ? "u" : "f", e->usage,
-                          e->usage_index, e->format, e->is_signed ? "s" : "", e->normalized ? "n" : "",
-                          e->stride, e->offset, uint32_t(fetch.endian));
-    }
-    Trace("{}", line);
-    // The first vertices' dwords as the host reads them (already swapped), by
-    // stream, and the fetches the shader does on its own.
-    for (uint32_t stream = 0; stream < slot_sizes.size(); ++stream) {
-      if (!slot_sizes[stream] || slot_buffers[stream] != upload_.get()) continue;
-      const auto* words = reinterpret_cast<const uint32_t*>(Pointer(slot_offsets[stream]));
-      line = std::format("  data{}", stream);
-      // All of it for the shader an armed trace is after.
-      const uint32_t shown = vs->entry->hash == arm_target_ ? 4096 : 16;
-      for (uint32_t i = 0; i < std::min<uint32_t>(shown, slot_sizes[stream] / 4); ++i) {
-        line += std::format(" {:08X}", words[i]);
-      }
-      Trace("{}", line);
-    }
-    line = "  vsc";
-    for (uint32_t i = 0; i < 8; ++i) {
-      line += std::format(" c{}=({},{},{},{})", i, regs.VertexFloat(i * 4 + 0),
-                          regs.VertexFloat(i * 4 + 1),
-                          regs.VertexFloat(i * 4 + 2),
-                          regs.VertexFloat(i * 4 + 3));
-    }
-    Trace("{}", line);
-    if (ps && (ps->entry->hash == debug_shader_ || ps->entry->hash == arm_target_)) {
-      for (uint32_t i = 0; i < 32; ++i) {
-        float c[4];
-        for (uint32_t j = 0; j < 4; ++j) c[j] = regs.PixelFloat(i * 4 + j);
-        if (c[0] || c[1] || c[2] || c[3]) Trace("  psc{}=({},{},{},{})", i, c[0], c[1], c[2], c[3]);
-      }
-    }
-    if (vs->entry->hash == debug_shader_ || vs->entry->hash == arm_target_) {
-      // Every constant for the shader under study, to run it by hand.
-      for (uint32_t i = 8; i < 256; ++i) {
-        float c[4];
-        for (uint32_t j = 0; j < 4; ++j) c[j] = regs.VertexFloat(i * 4 + j);
-        if (c[0] || c[1] || c[2] || c[3]) Trace("  vsc{}=({},{},{},{})", i, c[0], c[1], c[2], c[3]);
-      }
-      Trace("  bools {:08X} {:08X}", regs.bools[0],
-            regs.bools[1]);
-    }
-    for (const auto& [k, entry] : patch_list ? vs->domain_live_fetches : vs->live_fetches) {
-      float scale;
-      std::memcpy(&scale, &entry[3], 4);
-      Trace("  live{} stream={} format={} flags={} stride={} remap={:X} offset={} scale={}", k,
-            entry[0] & 0xFF, (entry[0] >> 8) & 0xFF, entry[0] >> 16, entry[1] & 0xFFFF, entry[1] >> 16,
-            entry[2], scale);
-    }
-  }
-  if (backend.swap.skin_log_) {
-    bool skinned = false;
-    for (const LiveElement& e : vs->elements) skinned |= e.usage == 2;
-    if (skinned) {
-      std::lock_guard<std::mutex> lock(backend.swap.skinned_mutex_);
-      SkinnedSeen& seen = backend.resolve.skinned_seen_[vs->entry->hash];
-      if (!seen.draws++) seen.first_frame = backend.swaps_;
-      seen.last_frame = backend.swaps_;
-      if (backend.swap.skin_skip_.count(vs->entry->hash)) return true;
-    }
-  }
   if (zero_used) input_slots.emplace_back(kZeroBinding, 0);
-  // The input remaps, the swapped, packed and integer input masks go to the
+  // The input remaps, the packed and integer input masks go to the
   // shaders as specialization constants, below with the pipeline key.
 
   // Viewport. With the guest's viewport transform enabled the shader emits
@@ -1141,10 +697,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     window_x = float(offset.window_x_offset);
     window_y = float(offset.window_y_offset);
   }
-  const bool keep_pixel_center =
-      backend.swap.pixel_center_debug_ == 0 ||
-      (backend.swap.pixel_center_debug_ == 1 && edram_mode != xenos::EDRAMMode::kDepthOnly);
-  const bool half_pixel_offset = keep_pixel_center && regs.vtx_cntl.pix_center == xenos::PixelCenter::kD3DZero;
+  const bool half_pixel_offset = regs.vtx_cntl.pix_center == xenos::PixelCenter::kD3DZero;
   if (half_pixel_offset) {
     window_x += 0.5f;
     window_y += 0.5f;
@@ -1201,8 +754,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
                             float(point_minmax.max_size) * (2.f / 16.f),
                             1.f / viewport.width, 1.f / viewport.height};
     std::memcpy(sh + RENUT_SHARED_POINT_OFFSET, point, sizeof(point));
-    Trace("  points size={}x{} min={} max={} ndc/px={}x{} regs {:08X} {:08X}", point[0], point[1], point[2],
-          point[3], point[4], point[5], point_size.value, point_minmax.value);
   }
 
   // The shared block is complete; place all three where the shaders will read
@@ -1225,7 +776,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   constexpr uint32_t kRefractionBoundsAt = DrawState::kPixelConstants + 5 * 4;
   float refraction_saved[4] = {};
   bool refraction_fixed = false;
-  if (backend.swap.refraction_fix_ && ps && ps->entry_hash == kRefractionSpritePs) {
+  if (ps && ps->entry_hash == kRefractionSpritePs) {
     float* bounds = reinterpret_cast<float*>(&backend.state_.float_constants[kRefractionBoundsAt]);
     if (bounds[1] > bounds[2]) {
       std::memcpy(refraction_saved, bounds, sizeof(refraction_saved));
@@ -1244,20 +795,14 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
       self->MarkConstantsWritten(kStateConstantsFirst + kRefractionBoundsAt, 4);
     }
   } refraction_restore{this, refraction_saved, refraction_fixed};
-  uint32_t rel_variant = 0;
-  if (rel_constants_mode_ && !patch_list && (vs->entry->specConstantsMask & RENUT_SHADER_FLAG_REL_CONSTANTS)) {
-    rel_variant = rel_constants_mode_ < 10
-                      ? rel_constants_mode_
-                      : ((rel_toggle_[vs->entry->hash & 255]++ & 1) ? rel_constants_mode_ - 10 : 0);
-  }
-  const bool rel_active = rel_variant != 0;
+  const bool rel_active = !patch_list && (vs->entry->specConstantsMask & RENUT_SHADER_FLAG_REL_CONSTANTS);
   uint64_t generation;
   do {
     generation = upload_generation_;
     bool placed = true;
     // Depth-only draws have no fragment shader, so its constants can wait
     // until a color draw actually needs them.
-    for (uint32_t stage = 0; stage < (ps || !backend.swap.shadow_native_constants_ ? 2u : 1u) && placed; ++stage) {
+    for (uint32_t stage = 0; stage < (ps ? 2u : 1u) && placed; ++stage) {
       uint8_t* shadow = stage ? ps_shadow_ : vs_shadow_;
       const auto* file = reinterpret_cast<const uint8_t*>(
           stage ? regs.PixelConstants() : regs.VertexConstants());
@@ -1276,7 +821,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
         !backend.streams.CommitConstants(shared_shadow_, shared_built_, RENUT_SHARED_HOT_SIZE, shared_offset_) ||
         !backend.streams.CommitConstants(shared_shadow_ + RENUT_SHARED_HOT_SIZE, shared_built_ + RENUT_SHARED_HOT_SIZE,
                          RENUT_SHARED_SIZE - RENUT_SHARED_HOT_SIZE, shared_cold_offset_)) {
-      return backend.shaders.Drop("constants upload", vs, ps);
+      return true;
     }
   } while (generation != upload_generation_);
 
@@ -1285,15 +830,8 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   RenderRect scissor_rect(int32_t(scissor.offset[0]), int32_t(scissor.offset[1]),
                           int32_t(scissor.offset[0] + scissor.extent[0]),
                           int32_t(scissor.offset[1] + scissor.extent[1]));
-  if (trace_) {
-    Trace("  viewport ({}, {}) {}x{} window ({}, {}) scissor ({}, {})-({}, {}) vte={:X}", viewport.x,
-          viewport.y, viewport.width, viewport.height, window_x, window_y, scissor_rect.left,
-          scissor_rect.top, scissor_rect.right, scissor_rect.bottom, vte.value);
-    Trace("  zviewport scale={} offset={}", regs.vport_z_scale,
-          regs.vport_z_offset);
-  }
   if (scissor_rect.right <= scissor_rect.left || scissor_rect.bottom <= scissor_rect.top) {
-    return backend.shaders.Drop("empty scissor", vs, ps);
+    return true;
   }
 
   // Pipeline.
@@ -1301,18 +839,12 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   const bool polygonal = draw_util::IsPrimitivePolygonal(false, prim_type);
   RenderCullMode cull = RenderCullMode::NONE;
   if (polygonal) {
-    if (raster.cull_front && raster.cull_back) return backend.shaders.Drop("culls both faces", vs, ps);
+    if (raster.cull_front && raster.cull_back) return true;
     if (raster.cull_front) cull = RenderCullMode::FRONT;
     else if (raster.cull_back) cull = RenderCullMode::BACK;
   }
   const RenderFrontFace front_face = raster.face ? RenderFrontFace::CLOCKWISE
                                                 : RenderFrontFace::COUNTER_CLOCKWISE;
-  const bool debug_draw =
-      debug_shader_ && (vs->entry->hash == debug_shader_ || (ps && ps->entry->hash == debug_shader_));
-  if (debug_draw && (debug_mode_ & 4)) {
-    cull = RenderCullMode::NONE;
-    alpha_test = false;
-  }
   // A forward depth test (LESS, LESS_EQUAL) under a reversed viewport (z scale < 0, offset 1: depth = 1 - z): the
   // scene's depth is cleared to 0 and tested GREATER*, so such a test cannot pass anywhere in a buffer in that
   // convention. The loading screen's gear (the Pong ball: LESS_EQUAL, z 0.001 -> 0.999) is drawn so, in the scene's
@@ -1320,8 +852,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   const bool forward_on_reversed = ui_depth_fix_ && regs.vport_z_scale < 0.f &&
                                    (depth_control.zfunc == xenos::CompareFunction::kLess ||
                                     depth_control.zfunc == xenos::CompareFunction::kLessEqual);
-  const bool depth_enabled = depth && depth_control.z_enable && !forward_on_reversed &&
-                             !(debug_draw && (debug_mode_ & 1));
+  const bool depth_enabled = depth && depth_control.z_enable && !forward_on_reversed;
   const bool depth_write = depth_enabled && depth_control.z_write_enable;
   // Polygon offset, converted like the Xenia Vulkan path does: the constant is
   // a fraction of the depth range, times 2^24 for a float depth target (Vulkan
@@ -1358,10 +889,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     RenderBlendDesc& b = blends[i];
     b = output.blends[i];
     b.blendEnabled = b.blendEnabled && IsBlendable(colors[i]->format);
-    if (debug_draw && (debug_mode_ & 2)) {
-      b.blendEnabled = false;
-      b.renderTargetWriteMask = 0xF;
-    }
     if (backend.no_bloom_ && ps && ps->entry->hash == 0x1B958C7DC860BBBEull && IsBlendable(colors[i]->format)) {
       b.blendEnabled = true;
       b.srcBlend = b.dstBlend = b.srcBlendAlpha = b.dstBlendAlpha = RenderBlend::ZERO;
@@ -1391,9 +918,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   if (packed_inputs) spec_constants.emplace_back(1, packed_inputs);
   if (int_inputs) spec_constants.emplace_back(2, int_inputs);
   if (ucp_mask) spec_constants.emplace_back(3, ucp_mask);
-  for (uint32_t i = 0; i < 7; ++i) {
-    if (swapped[i]) spec_constants.emplace_back(4 + i, swapped[i]);
-  }
   for (uint32_t i = 0; i < RENUT_SPEC_INPUT_REMAP_LOCATIONS; ++i) {
     if (input_remap[i]) spec_constants.emplace_back(RENUT_SPEC_INPUT_REMAP_BASE + i, input_remap[i]);
   }
@@ -1417,30 +941,22 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   const auto& fetch_table = patch_list ? vs->domain_live_fetches : vs->live_fetches;
   uint64_t fetch_table_hash = 0;
   if (!fetch_table.empty()) {
-    if (backend.swap.key_reuse_) {
-      uint64_t& cached = vs->fetch_spec_hash[patch_list ? 1 : 0];
-      if (!cached) {
-        uint64_t h = 0x9E3779B97F4A7C15ull;
-        for (const auto& [slot, entry] : fetch_table) {
-          for (uint32_t word = 0; word < 4; ++word) {
-            if (entry[word]) {
-              const uint32_t pair[2] = {RENUT_SPEC_FETCH_BASE + slot * 4 + word, entry[word]};
-              h = XXH3_64bits_withSeed(pair, sizeof(pair), h);
-            }
-          }
-        }
-        cached = h | 1;  // never 0: that is "not made"
-      }
-      fetch_table_hash = cached;
-    } else {
+    uint64_t& cached = vs->fetch_spec_hash[patch_list ? 1 : 0];
+    if (!cached) {
+      uint64_t h = 0x9E3779B97F4A7C15ull;
       for (const auto& [slot, entry] : fetch_table) {
         for (uint32_t word = 0; word < 4; ++word) {
-          if (entry[word]) spec_constants.emplace_back(RENUT_SPEC_FETCH_BASE + slot * 4 + word, entry[word]);
+          if (entry[word]) {
+            const uint32_t pair[2] = {RENUT_SPEC_FETCH_BASE + slot * 4 + word, entry[word]};
+            h = XXH3_64bits_withSeed(pair, sizeof(pair), h);
+          }
         }
       }
+      cached = h | 1;  // never 0: that is "not made"
     }
+    fetch_table_hash = cached;
   }
-  if (rel_active) spec_constants.emplace_back(RENUT_SPEC_REL_CONSTANTS, rel_variant);
+  if (rel_active) spec_constants.emplace_back(RENUT_SPEC_REL_CONSTANTS, rel_constants_mode_);
   if (point_sprite) spec_constants.emplace_back(RENUT_SPEC_POINT_SPRITE, 1u);
   // The pipeline key: the fields laid end to end and hashed once. Hashing
   // each field on its own was a few dozen XXH3 calls a draw.
@@ -1453,11 +969,11 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   key_bytes.Put(front_face);
   key_bytes.Put(color_count);
   // The blend fields come with the output state's id; what a draw adds to them (the target's format
-  // blends or not, the debug override of the write mask) is the byte after each format.
+  // blends or not) is the byte after each format.
   key_bytes.Put(output.id);
   for (uint32_t i = 0; i < color_count; ++i) {
     key_bytes.Put(colors[i]->format);
-    key_bytes.Put(uint8_t(blends[i].blendEnabled | ((blends[i].renderTargetWriteMask != output.blends[i].renderTargetWriteMask) << 1)));
+    key_bytes.Put(uint8_t(blends[i].blendEnabled));
   }
   // Only the bright pass with the bloom cut adds a byte: its blend is not the output state's.
   if (bloom_cut) key_bytes.Put(uint8_t(0xB1));
@@ -1472,37 +988,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   // keep their keys. The reference and masks are dynamic: the game changes
   // them from draw to draw, and keying on them made thousands of pipelines.
   if (stencil_enabled) key_bytes.Put(uint32_t(depth_control.value & 0xFFFFFF81u));
-  if (renut::GetSettings().plume_decal_log.Get() && (raster.poly_offset_front_enable || raster.poly_offset_back_enable ||
-                                              raster.poly_offset_para_enable)) {
-    // Every draw that asks for a polygon offset (ground decals, shadow maps):
-    // each distinct state once, with the raw register values and what Vulkan got,
-    // and a count of them every 300 frames.
-    float log_slope = 0.0f, log_offset = 0.0f;
-    draw_util::GetPreferredFacePolygonOffset(regs, polygonal, log_slope, log_offset);
-    ++bias_log_draws_;
-    if (depth_bias != 0 || depth_slope != 0.0f) ++bias_log_applied_;
-    uint64_t sig = 0;
-    HashCombine(sig, vs->entry->hash);
-    HashCombine(sig, ps ? ps->entry->hash : 0);
-    HashCombine(sig, uint32_t(depth_control.value));
-    HashCombine(sig, raster.value);
-    HashCombine(sig, uint32_t(depth_bias));
-    HashCombine(sig, uint32_t(blends[0].blendEnabled));
-    if (bias_log_seen_.insert(sig).second) {
-      REXLOG_CAT_INFO(rex::log::renut, 
-          "Renut: Plume offset draw vs={:016X} ps={:016X} prim={} indices={} zfunc={} (0 never 1 less 2 equal 3 lequal 4 greater 5 notequal 6 gequal 7 always) zwrite={} depth={} blend={} "
-          "alpha_test={} colors={} cull={} slope={:g} offset={:g} -> bias={} slope={:g} (poly offset {} x{})",
-          vs->entry->hash, ps ? ps->entry->hash : 0, uint32_t(prim_type), index_count, uint32_t(depth_control.zfunc),
-          depth_write, depth_enabled, blends[0].blendEnabled, alpha_test, color_count, uint32_t(cull), log_slope,
-          log_offset, depth_bias, depth_slope, backend.swap.poly_offset_ ? "on" : "off",
-          backend.swap.poly_offset_scale_);
-    }
-    if (backend.swaps_ >= bias_log_next_) {
-      bias_log_next_ = backend.swaps_ + 300;
-      REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume offset draws so far: {} asked, {} with a non-zero bias, {} distinct states",
-                  bias_log_draws_, bias_log_applied_, bias_log_seen_.size());
-    }
-  }
   // Likewise only biased draws add bytes.
   if (depth_bias != 0 || depth_slope != 0.0f) {
     key_bytes.Put(depth_bias);
@@ -1683,7 +1168,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     }
     if (!adaptive) {
       patch_grid = backend.streams.GetPatchGrid(quad_patch, level, patches);
-      if (!patch_grid) return backend.shaders.Drop("patch grid", vs, ps);
+      if (!patch_grid) return true;
       vertex_count = patches * patch_grid->indices_per_patch;
     } else {
       vertex_count = 0;
@@ -1701,18 +1186,14 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
                   : backend.streams.GuestStream(index_buffer_info->guest_base, size, index_buffer_info->endianness,
                                 index_buffer, index_offset);
     backend.streams.stream_object_ = {};
-    if (!uploaded) return backend.shaders.Drop("index upload", vs, ps);
-    if (validate_windows_ && !quad_list) {
-      backend.resolve.ValidateRange("index", vs->entry->hash, index_buffer, index_offset, index_buffer_info->guest_base, size,
-                    index_buffer_info->endianness);
-    }
+    if (!uploaded) return true;
     index_bytes = size;
   }
   if (quad_list) {
     // Two triangles per quad, as 32-bit indices.
     const uint32_t quads = index_count / 4;
     uint64_t offset = backend.streams.Allocate(uint64_t(quads) * 6 * 4, 256);
-    if (offset == UINT64_MAX) return backend.shaders.Drop("upload full", vs, ps);
+    if (offset == UINT64_MAX) return true;
     auto* out = reinterpret_cast<uint32_t*>(Pointer(offset));
     for (uint32_t q = 0; q < quads; ++q) {
       uint32_t v[4];
@@ -1751,7 +1232,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   pk.pass_depth = backend.targets.depth_of_pass_;
   pk.pipeline = pipeline.get();
   pk.discards_depth = alpha_test && depth && depth_control.z_write_enable;
-  pk.vs_hash = vs->entry->hash ^ (uint64_t(rel_constants_mode_ >= 10 ? rel_variant : 0) << 60);
+  pk.vs_hash = vs->entry->hash;
   pk.ps_hash = ps ? ps->entry->hash : 0;
   if (backend.swap.trail_) {
     auto trail = std::make_shared<DrawPacket::Trail>();
@@ -1780,7 +1261,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   }
   // Inactive fragment bindings still need a valid offset. Keep their values
   // uncommitted so the next draw with a fragment shader uploads them.
-  const bool skip_ps_constants = !ps && backend.swap.shadow_native_constants_;
+  const bool skip_ps_constants = !ps;
   const uint64_t unused_ps_offset = backend.targets.slice_base_;
   pk.push[0] = Address(constant_offsets_[0][0]);
   pk.push[1] = Address(skip_ps_constants ? unused_ps_offset : constant_offsets_[1][0]);
@@ -1858,50 +1339,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   }
   pk.slot_count = uint32_t(draw_slots_.size());
   const int32_t base_vertex = int32_t(regs.base_vertex);
-  if (trace_ && index_buffer == upload_.get()) {
-    uint32_t lo = UINT32_MAX, hi = 0;
-    for (uint32_t i = 0; i < vertex_count; ++i) {
-      uint32_t v = !indexed ? i
-                   : index_format == RenderFormat::R32_UINT
-                       ? reinterpret_cast<const uint32_t*>(Pointer(index_offset))[i]
-                       : reinterpret_cast<const uint16_t*>(Pointer(index_offset))[i];
-      if (indexed && v == (index_format == RenderFormat::R32_UINT ? 0xFFFFFFFFu : 0xFFFFu)) continue;
-      lo = std::min(lo, v);
-      hi = std::max(hi, v);
-    }
-    std::string line = std::format("  indices {}..{} base={} count={}", lo, hi, base_vertex, vertex_count);
-    for (const LiveElement& e : vs->elements) {
-      if (e.usage != 0 || !e.stride || !slot_sizes[e.slot] || slot_buffers[e.slot] != upload_.get()) continue;
-      const uint32_t capacity = slot_sizes[e.slot] / e.stride;
-      line += std::format(" pos(slot {} fmt {} cap {})", e.slot, e.format, capacity);
-      // Decode the referenced positions as the host will read them.
-      float mn = 1e30f, mx = -1e30f;
-      uint32_t bad = 0;
-      for (uint32_t v = lo; v <= hi && v - lo < 4096; ++v) {
-        const uint64_t vi = uint64_t(int64_t(v) + base_vertex);
-        const uint64_t at = vi * e.stride + e.offset;
-        if (at + 16 > slot_sizes[e.slot]) { ++bad; continue; }
-        const uint8_t* p = Pointer(slot_offsets[e.slot]) + at;
-        for (int c = 0; c < 3; ++c) {
-          float f;
-          if (e.format == 32) {
-            uint16_t h;
-            std::memcpy(&h, p + 2 * (c ^ 1), 2);  // pairs reversed by the 32-bit swap
-            const uint32_t sign = h >> 15, exp = (h >> 10) & 31, mant = h & 1023;
-            f = exp == 31 ? INFINITY : exp ? std::ldexp(float(mant | 1024), int(exp) - 25)
-                                           : std::ldexp(float(mant), -24);
-            if (sign) f = -f;
-          } else {
-            std::memcpy(&f, p + 4 * c, 4);
-          }
-          if (!std::isfinite(f)) ++bad;
-          else { mn = std::min(mn, f); mx = std::max(mx, f); }
-        }
-      }
-      line += std::format(" range [{}, {}] bad={}", mn, mx, bad);
-    }
-    Trace("{}", line);
-  }
   backend.stats_.vertices += vertex_count;
   if (rect_list) ++backend.stats_.gs_draws;
   if (patch_list) {
@@ -1969,8 +1406,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   // order.
   bool defer = false;
   uint64_t window_signature = 0;
-  if (backend.swap.defer_mode_ && !sync_draws_ && !trace_ && !backend.recorder.bind_skip_ && !debug_draw && !patch_list &&
-      !(vs->entry->specConstantsMask & RENUT_SHADER_FLAG_MEMEXPORT) && depth_write) {
+  if (!patch_list && !(vs->entry->specConstantsMask & RENUT_SHADER_FLAG_MEMEXPORT) && depth_write) {
     const xenos::CompareFunction zf = depth_control.zfunc;
     const bool strict = zf == xenos::CompareFunction::kLess || zf == xenos::CompareFunction::kLessEqual ||
                         zf == xenos::CompareFunction::kGreater || zf == xenos::CompareFunction::kGreaterEqual;
@@ -1994,7 +1430,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     // which is exactly where order decides: it stays in order. Shadow maps use
     // a bias too, and do not care.
     const bool biased = raster.poly_offset_front_enable || raster.poly_offset_back_enable;
-    defer = strict && stencil_ok && (!color_pass || (backend.swap.defer_mode_ >= 2 && opaque && !biased));
+    defer = strict && stencil_ok && (!color_pass || (opaque && !biased));
     if (defer) {
       HashCombine(window_signature, framebuffer);
       HashCombine(window_signature, color_mask);

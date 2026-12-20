@@ -79,9 +79,6 @@ bool Resolve::ExecuteResolve(const ResolveCopy& copy, const ResolveSurfaces& sur
   const uint32_t height = HostCeil(source, surfaces.y + surfaces.height) - y;
   if (!width || !height) return true;
   const uint32_t copy_height = height;
-  backend.draw.Trace("resolve {} src=({},{}) {}x{} found={} -> {:08X} dfmt={} clear={}{}",
-        copying_depth ? "depth" : "color", x, y, width, height,
-        source != nullptr, surfaces.object_base, copy.dest_format, copy.clear_color ? "c" : "", copy.clear_depth ? "d" : "");
   // A volume's slices interleave in memory and have no texture object of their own to fill: the
   // copy is not made (the clears below still are). Counted by the surface report.
   if (!surfaces.object_base && volume_logged_ < 4) {
@@ -612,45 +609,6 @@ void Resolve::FlushImagesForNextFrame() {
     if (r.texture) backend.targets.Transition(r.texture.get(), r.layout, RenderTextureLayout::SHADER_READ);
     if (r.fitted) backend.targets.Transition(r.fitted.get(), r.fitted_layout, RenderTextureLayout::SHADER_READ);
     if (r.spare.texture) backend.targets.Transition(r.spare.texture.get(), r.spare.layout, RenderTextureLayout::SHADER_READ);
-  }
-}
-
-void Resolve::LogSkinned() {
-  std::lock_guard<std::mutex> lock(backend.swap.skinned_mutex_);
-  REXLOG_CAT_ERROR(rex::log::renut, "Renut: Plume skinned vertex shaders seen: {}", skinned_seen_.size());
-  for (const auto& [hash, seen] : skinned_seen_) {
-    REXLOG_CAT_ERROR(rex::log::renut, "Renut: Plume   skinned vs={:016X} draws={} frames {}..{}", hash, seen.draws, seen.first_frame,
-                 seen.last_frame);
-  }
-}
-
-void Resolve::ValidateRange(const char* what, uint64_t draw_hash, RenderBuffer* buffer, uint64_t offset,
-                                          uint32_t guest_address, uint32_t size, xenos::Endian endian) {
-  if (!buffer || buffer == backend.draw.upload_.get() || !size) return;
-  std::vector<uint8_t> guest(size);
-  CopySwapped(guest.data(), renut::host::Physical<const uint8_t*>(guest_address), size, endian);
-  const auto* window = static_cast<const uint8_t*>(buffer->map());
-  if (!window) return;
-  uint32_t differ = 0, first = UINT32_MAX;
-  for (uint32_t i = 0; i < size; ++i) {
-    if (window[offset + i] != guest[i]) {
-      if (first == UINT32_MAX) first = i;
-      ++differ;
-    }
-  }
-  buffer->unmap();
-  ++validate_ranges_;
-  if (!differ) return;
-  // A write that landed since the window was made has already been recorded (the callback runs before
-  // the write completes); the next drain drops the window. Only a difference with nothing pending counts.
-  const uint64_t drops_before = kept_drop_events_;
-  backend.streams.DrainWatchHits();
-  if (kept_drop_events_ != drops_before) return;
-  ++validate_stale_;
-  if (validate_logged_ < 120) {
-    ++validate_logged_;
-    REXLOG_CAT_ERROR(rex::log::renut, "Renut: Plume STALE {} at draw: frame {} vs/ps hash {:016X} guest {:08X}+{:X}: {} bytes differ, first at +{:X}",
-                 what, backend.swaps_, draw_hash, guest_address, size, differ, first);
   }
 }
 

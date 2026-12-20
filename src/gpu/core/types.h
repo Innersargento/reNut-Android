@@ -130,26 +130,6 @@ namespace renut::gpu {
     bool base_map = false;
   };
 
-  // The guest bytes each traced draw's streams held when it was drawn, checked
-  // again at the swap: a stream the CPU rewrote after the draw was read early.
-  struct TracedStream {
-    uint32_t draw, stream, address;
-    std::vector<uint8_t> bytes;
-  };
-
-  // Debug: <files>/plume-const holds lines "ps|vs <register> x y z w", float
-  // constants written over the guest's before every draw - to try another
-  // value (the water picks its tile layout from ps c222) without a rebuild.
-  // A line "bool <word> <set hex> <clear hex>" ors and clears bits of that
-  // boolean-register word instead.
-  struct ConstOverride {
-    bool pixel;
-    uint32_t reg;
-    float value[4];
-    bool bool_word = false;
-    uint32_t set = 0, clear = 0;
-  };
-
   // The three constant blocks a draw hands the shaders, kept between draws.
   //
   // The guest rewrites a few registers between draws and leaves the rest
@@ -275,12 +255,6 @@ namespace renut::gpu {
       stop = true;
       if (thread.joinable()) thread.join();
     }
-  };
-
-  // Debug (files/plume-skin-skip: hex vertex shader hashes): draws of those skinned shaders are dropped,
-  // and every skinned vertex shader seen is counted and listed (LogSkinned) - a bisect of the culprit.
-  struct SkinnedSeen {
-    uint64_t draws = 0, first_frame = 0, last_frame = 0;
   };
 
   inline constexpr size_t kMaxDeferred = 384;

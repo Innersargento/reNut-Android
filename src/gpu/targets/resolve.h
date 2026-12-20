@@ -48,18 +48,10 @@ struct Resolve {
   // The stencil half of a k_24_8_FLOAT resolve (CopyDepth): the S8 aspect,
   // then depth_stencil_pack.comp joining both into RG32F texels.
   std::unique_ptr<RenderBuffer> stencil_staging_, packed_staging_;
-  // Debug (files/plume-validate): the check at the moment of a draw, on the bytes it is about to read: a kept range that
-  // differs from guest memory while no write hit is pending is one the GPU would read wrong.
-  void ValidateRange(const char* what, uint64_t draw_hash, RenderBuffer* buffer, uint64_t offset, uint32_t guest_address,
-                     uint32_t size, xenos::Endian endian);
-  uint32_t validate_logged_ = 0;
-  uint64_t kept_drop_events_ = 0, validate_ranges_ = 0, validate_stale_ = 0;
   void FlushImagesForNextFrame();
   std::unique_ptr<RenderTexture> snap_;
   RenderTextureLayout snap_layout_ = RenderTextureLayout::UNKNOWN;
   void SnapshotResolved(Resolved& dest);
-  std::unordered_map<uint64_t, SkinnedSeen> skinned_seen_;
-  void LogSkinned();
   uint64_t resolve_serial_ = 0;
 };
 

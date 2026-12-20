@@ -43,11 +43,9 @@ void Lists::NativeDraw(uint32_t flags, uint32_t initiator, uint32_t dma_base, ui
   ++native_draws_;
   draw_pass_ = uint8_t((flags >> native_d3d::kDrawPassShift) & 0xF);
   draw_mode_ = uint8_t((flags >> native_d3d::kDrawModeShift) & 7);
-  backend.draw.caller_id_ = backend.draw.caller_trace_ && (serial & 0x80000000u) ? serial : 0;
   backend.draw.IssueDraw(draw.prim_type, draw.num_indices, indexed ? &info : nullptr,
             xenos::IsMajorModeExplicit(draw.major_mode, draw.prim_type));
   draw_pass_ = 0;
-  backend.draw.caller_id_ = 0;
 }
 
 bool Lists::RunNative(uint32_t until) {
@@ -332,8 +330,6 @@ void Lists::NativeClear(const uint32_t* w) {
     return RenderRect(std::clamp(low(x1), 0, int32_t(t.width)), std::clamp(low(y1), 0, int32_t(t.height)),
                       std::clamp(high(x2), 0, int32_t(t.width)), std::clamp(high(y2), 0, int32_t(t.height)));
   };
-  backend.draw.Trace("native clear flags={:X} present={:X} rect=({},{})-({},{}) color=({}, {}, {}, {}) z={} s={}", flags,
-        present, x1, y1, x2, y2, color[0], color[1], color[2], color[3], z, stencil);
   std::array<Target*, 4> cleared{};
   for (uint32_t i = 0; i < 4; ++i) {
     if (!((flags >> i) & 1) || !((present >> i) & 1)) continue;

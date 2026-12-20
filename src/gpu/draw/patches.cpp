@@ -184,7 +184,6 @@ bool Patches::ExpandAdaptivePatches(uint32_t factors_base, xenos::Endian endian,
   if (!backend.streams.BindStream(factors_base, patches * 12, endian, factors, factors_offset) || !factors) return false;
   const uint64_t factors_address = factors->getDeviceAddress() + factors_offset;
   const uint32_t levels = min_level | (max_level << 8);
-  backend.draw.Trace("  adaptive patches {} factors {:08X} levels {}..{}", patches, factors_base, min_level, max_level);
   if (patch_reuse_.frame == backend.swaps_ && patch_reuse_.factors == factors_address && patch_reuse_.patches == patches &&
       patch_reuse_.levels == levels && patch_reuse_.exports == export_draws_total_) {
     out = patch_reuse_.draw;

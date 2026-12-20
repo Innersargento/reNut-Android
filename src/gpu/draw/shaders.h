@@ -10,9 +10,6 @@ struct Shaders {
   explicit Shaders(GpuBackend& owner) : backend(owner) {}
   GpuBackend& backend;
 
-  // A draw left out for a reason no other counter names: counted by reason
-  // and shader for the periodic report, and named in a trace.
-  bool Drop(const char* reason, const HostShader* vs, const HostShader* ps);
   Shader* LoadShaderByContents(xenos::ShaderType shader_type, const uint32_t* host_address,
                                     uint32_t dword_count);
   // A vertex shader load with fetches (kOpShader): the microcode at host_address with the

@@ -128,8 +128,7 @@ void Recorder::EmitDraw(const DrawPacket& pk, const DeferredSlot* slots, uint32_
       vkCmdSetStencilWriteMask(commands, VK_STENCIL_FACE_FRONT_AND_BACK, pk.stencil_write_mask);
     }
   }
-  if (std::memcmp(pk.push, backend.targets.pushed_constants_, sizeof(pk.push)) != 0 &&
-             !((bind_skip_ & 2) && backend.targets.pushed_constants_[0] != UINT64_MAX)) {
+  if (std::memcmp(pk.push, backend.targets.pushed_constants_, sizeof(pk.push)) != 0) {
     L()->setGraphicsPushConstants(0, pk.push, 0, sizeof(pk.push));
     std::memcpy(backend.targets.pushed_constants_, pk.push, sizeof(pk.push));
   }
@@ -139,8 +138,7 @@ void Recorder::EmitDraw(const DrawPacket& pk, const DeferredSlot* slots, uint32_
                             &pk.texture_set, 0, nullptr);
     bound_texture_set_ = pk.texture_set;
   }
-  if (std::memcmp(pk.constant_offsets, bound_constant_offsets_, sizeof(pk.constant_offsets)) != 0 &&
-      !((bind_skip_ & 1) && bound_constant_offsets_[0] != UINT32_MAX)) {
+  if (std::memcmp(pk.constant_offsets, bound_constant_offsets_, sizeof(pk.constant_offsets)) != 0) {
     vkCmdBindDescriptorSets(static_cast<VulkanCommandList*>(L())->vk, VK_PIPELINE_BIND_POINT_GRAPHICS,
                             static_cast<VulkanPipelineLayout*>(backend.layout_.get())->vk, backend.ConstantSet(), 1,
                             &backend.constants_set_, kConstantBindings, pk.constant_offsets);
@@ -149,14 +147,12 @@ void Recorder::EmitDraw(const DrawPacket& pk, const DeferredSlot* slots, uint32_
   // Dynamic state, vertex and index buffers are only set when they change:
   // Plume passes each call straight to Vulkan, and Turnip re-emits the state
   // behind every one of them at the next draw.
-  if (!viewport_bound_ ||
-      (std::memcmp(&pk.viewport, &bound_viewport_, sizeof(pk.viewport)) != 0 && !(bind_skip_ & 8))) {
+  if (!viewport_bound_ || std::memcmp(&pk.viewport, &bound_viewport_, sizeof(pk.viewport)) != 0) {
     L()->setViewports(&pk.viewport, 1);
     bound_viewport_ = pk.viewport;
     viewport_bound_ = true;
   }
-  if (!scissor_bound_ ||
-      (std::memcmp(&pk.scissor, &bound_scissor_, sizeof(pk.scissor)) != 0 && !(bind_skip_ & 8))) {
+  if (!scissor_bound_ || std::memcmp(&pk.scissor, &bound_scissor_, sizeof(pk.scissor)) != 0) {
     L()->setScissors(&pk.scissor, 1);
     bound_scissor_ = pk.scissor;
     scissor_bound_ = true;
@@ -165,8 +161,7 @@ void Recorder::EmitDraw(const DrawPacket& pk, const DeferredSlot* slots, uint32_
     const RenderInputSlot& slot = slots[i].slot;
     const RenderVertexBufferView& view = slots[i].view;
     VertexBinding& bound = backend.targets.bound_vertex_buffers_[slot.index];
-    if ((bound.buffer != view.buffer.ref || bound.offset != view.buffer.offset) &&
-        !((bind_skip_ & 4) && bound.buffer)) {
+    if (bound.buffer != view.buffer.ref || bound.offset != view.buffer.offset) {
       // Straight to Vulkan: Plume's wrapper goes through two thread_local
       // vectors a call, which was ~4% of this thread at a call or two a draw.
       if (const auto* vb = static_cast<const VulkanBuffer*>(view.buffer.ref)) {
@@ -238,12 +233,6 @@ void Recorder::EmitDraw(const DrawPacket& pk, const DeferredSlot* slots, uint32_
     }
     recent_draw_count_.store(at + 1, std::memory_order_release);
   }
-  if (backend.draw.sync_draws_) {
-    SyncAfterDraw(pk);
-  } else if (sync_every_ > 1 && ++sync_every_counter_ >= sync_every_) {
-    sync_every_counter_ = 0;
-    SyncEvery();
-  }
 }
 
 // A lost device answers every later call with an error and nothing in the guest
@@ -265,10 +254,6 @@ void Recorder::ReportDeviceLost() {
                avail_kb >> 10, recent_draw_count_.load());
   REXLOG_CAT_ERROR(rex::log::renut, "Renut: Plume 2D descriptor writes {} (skipped {} as unchanged)", descriptor_writes_,
                descriptor_writes_skipped_);
-  if (backend.draw.validate_windows_) {
-    REXLOG_CAT_ERROR(rex::log::renut, "Renut: Plume validation: {} ranges compared, {} stale", backend.resolve.validate_ranges_, backend.resolve.validate_stale_);
-  }
-  if (backend.swap.skin_log_) backend.resolve.LogSkinned();
   const uint64_t total = recent_draw_count_.load(std::memory_order_acquire);
   const uint64_t begin = total > kRecentDraws ? total - kRecentDraws : 0;
   // Every draw of the last two frames with the memory it reads, for matching
@@ -333,81 +318,6 @@ void Recorder::ReportDeviceLost() {
         d.frame, d.pair_first_frame + 3 >= now ? " NEW" : "", d.vs, d.ps, group.draws, group.indices, d.kind,
         d.first, d.pipeline, d.framebuffer, d.s0_size, d.s0_addr, d.s10_size, d.s10_addr);
   }
-}
-
-void Recorder::SyncEvery() {
-  if (!list_open_) return;
-  L()->end();
-  list_open_ = false;
-  const RenderCommandList* lists = backend.targets.list_;
-  backend.queue_->executeCommandLists(&lists, 1, nullptr, 0, nullptr, 0, fence_.get());
-  VkDevice vk_device = static_cast<VulkanDevice*>(backend.device_)->vk;
-  VkFence vk_fence = static_cast<VulkanCommandFence*>(fence_.get())->vk;
-  const VkResult result = vkWaitForFences(vk_device, 1, &vk_fence, VK_TRUE, 3000000000ull);
-  if (result == VK_SUCCESS) vkResetFences(vk_device, 1, &vk_fence);
-  backend.targets.StartList();
-}
-
-void Recorder::SyncAfterDraw(const DrawPacket& pk) {
-  if (!list_open_) return;
-  L()->end();
-  list_open_ = false;
-  const RenderCommandList* lists = backend.targets.list_;
-  backend.queue_->executeCommandLists(&lists, 1, nullptr, 0, nullptr, 0, fence_.get());
-  VkDevice vk_device = static_cast<VulkanDevice*>(backend.device_)->vk;
-  VkFence vk_fence = static_cast<VulkanCommandFence*>(fence_.get())->vk;
-  const auto wait_start = std::chrono::steady_clock::now();
-  const VkResult result = vkWaitForFences(vk_device, 1, &vk_fence, VK_TRUE, 3000000000ull);
-  const auto wait_ms =
-      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - wait_start).count();
-  ++sync_draw_count_;
-  sync_recent_[sync_draw_count_ % sync_recent_.size()] = std::format("#{}: {}", sync_draw_count_, sync_draw_info_);
-  if (result != VK_SUCCESS) {
-    {
-      unsigned long long avail_kb = 0;
-      if (FILE* meminfo = std::fopen("/proc/meminfo", "r")) {
-        char line[128];
-        while (std::fgets(line, sizeof line, meminfo)) {
-          if (std::sscanf(line, "MemAvailable: %llu kB", &avail_kb) == 1) break;
-        }
-        std::fclose(meminfo);
-      }
-      REXLOG_CAT_ERROR(rex::log::renut, "Renut: Plume system memory at the failure: {} MB available", avail_kb >> 10);
-    }
-    for (size_t i = 1; i <= sync_recent_.size(); ++i) {
-      const std::string& line = sync_recent_[(sync_draw_count_ + i) % sync_recent_.size()];
-      if (!line.empty()) REXLOG_CAT_ERROR(rex::log::renut, "Renut: Plume   recent draw {}", line);
-    }
-    REXLOG_CAT_ERROR(rex::log::renut, 
-        "Renut: Plume GPU failed ({}) after {} ms on synced draw #{} in frame {}: vs={:016X} ps={:016X} kind={} "
-        "count={} first={} base={} pipeline={}",
-        int(result), wait_ms, sync_draw_count_, backend.swaps_, pk.vs_hash, pk.ps_hash, int(pk.kind), pk.count, pk.first,
-        pk.base_vertex, static_cast<const void*>(pk.pipeline));
-    REXLOG_CAT_ERROR(rex::log::renut, "Renut: Plume   {} streams of synced draws had a stale kept window before this one", sync_stale_streams_);
-    const auto first_ok = sync_first_ok_.find(pk.vs_hash * 1099511628211ull ^ pk.ps_hash);
-    if (first_ok != sync_first_ok_.end()) REXLOG_CAT_ERROR(rex::log::renut, "Renut: Plume   first OK draw of this pair {}", first_ok->second);
-    backend.draw.sync_draws_ = false;
-  } else {
-    vkResetFences(vk_device, 1, &vk_fence);
-    if (sync_draw_info_.find("STALE") != std::string::npos && sync_stale_logged_ < 200) {
-      ++sync_stale_logged_;
-      REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume stale window under draw #{} frame {}: {}", sync_draw_count_, backend.swaps_, sync_draw_info_);
-    }
-    if (sync_watch_ && (pk.vs_hash == sync_watch_ || pk.ps_hash == sync_watch_) && sync_watch_count_ < 600) {
-      ++sync_watch_count_;
-      REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume watched draw #{} frame {} pipeline={} fb={} ok: {}", sync_draw_count_, backend.swaps_,
-                  static_cast<const void*>(pk.pipeline), static_cast<const void*>(pk.framebuffer), sync_draw_info_);
-    }
-    // Each pair is named once, the first time it ran to completion.
-    if (sync_seen_.insert(pk.vs_hash * 1099511628211ull ^ pk.ps_hash).second) {
-      sync_first_ok_[pk.vs_hash * 1099511628211ull ^ pk.ps_hash] =
-          std::format("frame {} pipeline={} fb={}: {}", backend.swaps_, static_cast<const void*>(pk.pipeline),
-                      static_cast<const void*>(pk.framebuffer), sync_draw_info_);
-      REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume synced draw #{} ok, new pair (frame {}): vs={:016X} ps={:016X} count={}",
-                  sync_draw_count_, backend.swaps_, pk.vs_hash, pk.ps_hash, pk.count);
-    }
-  }
-  backend.targets.StartList();
 }
 
 // Records the draws that are waiting, grouped by pipeline. The groups keep the

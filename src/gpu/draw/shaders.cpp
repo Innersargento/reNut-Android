@@ -119,14 +119,6 @@ HostShader* Shaders::FindOrMakeShader(xenos::ShaderType shader_type, uint64_t ha
   return shader.get();
 }
 
-bool Shaders::Drop(const char* reason, const HostShader* vs, const HostShader* ps) {
-  const uint64_t vs_hash = vs && vs->entry ? vs->entry->hash : 0;
-  const uint64_t ps_hash = ps && ps->entry ? ps->entry->hash : 0;
-  const bool exports = vs && vs->entry && (vs->entry->specConstantsMask & RENUT_SHADER_FLAG_MEMEXPORT);
-  backend.draw.Trace("dropped ({}) vs={:016X} ps={:016X}{}", reason, vs_hash, ps_hash, exports ? " memexport" : "");
-  return true;
-}
-
 // ---------------------------------------------------------------------------
 // Native Direct3D lists (see the declarations).
 
