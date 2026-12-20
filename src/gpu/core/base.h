@@ -33,7 +33,6 @@ static inline void renutSetThreadNice(int nice) { setpriority(PRIO_PROCESS, uint
 static inline uint64_t renutPhysicalMemoryBytes() {
   return uint64_t(sysconf(_SC_PHYS_PAGES)) * uint64_t(sysconf(_SC_PAGESIZE));
 }
-static inline void renutMakeDirectory(const std::string& path) { mkdir(path.c_str(), 0755); }
 
 #include <algorithm>
 #include <array>
@@ -58,7 +57,6 @@ static inline void renutMakeDirectory(const std::string& path) { mkdir(path.c_st
 #include <xxhash.h>
 
 #include "platform/guest.h"
-#include "platform/guest.h"
 #include "gpu/xenos/shader.h"
 #include <rex/xenos/texture.h>
 #include "gpu/core/draw_state.h"
@@ -69,11 +67,9 @@ static inline void renutMakeDirectory(const std::string& path) { mkdir(path.c_st
 #include <rex/xenos/packet.h>
 #include <rex/xenos/register.h>
 #include <rex/xenos/state.h>
-#include <rex/xenos/texture.h>
 #include <rex/xenos/ucode.h>
 #include "platform/log.h"
 #include <rex/memory.h>
-#include "platform/guest.h"
 
 #include <format>
 
@@ -82,12 +78,6 @@ static inline void renutMakeDirectory(const std::string& path) { mkdir(path.c_st
 #include <string>
 
 #include <span>
-
-// Frames of silence the audio output played for want of one from the title
-// (the SDL driver in rexglue).
-extern "C" uint64_t renut_audio_silent_frames();
-
-
 
 namespace renut::gpu {
 

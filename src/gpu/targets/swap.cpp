@@ -82,10 +82,6 @@ void Swap::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbuffer_width,
   const auto submit_start = std::chrono::steady_clock::now();
   if (renderer) {
     renderer->SubmitAndPresent(backend.targets.list_, source, frontbuffer_width, frontbuffer_height, backend.slot_);
-    if (writeback_ && !writeback_fast_ && !backend.streams.writebacks_[backend.slot_].empty()) {
-      renderer->WaitForSlot(backend.slot_);
-      backend.streams.ApplyWritebacks(backend.slot_);
-    }
   }
   const auto submit_end = std::chrono::steady_clock::now();
   backend.stats_.submit_us +=

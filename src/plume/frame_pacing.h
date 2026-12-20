@@ -124,14 +124,4 @@ class Pacer {
   Clock::time_point next_{};
 };
 
-// The steady rate of a clock that ticks `hz` times a second and may be late: the
-// next deadline after `deadline`, which is `now` plus one period when it fell more
-// than two periods behind (so a stall costs one late tick, never a burst).
-inline Clock::time_point NextTick(Clock::time_point deadline, Clock::time_point now,
-                                  std::chrono::nanoseconds period) {
-  deadline += period;
-  if (now - deadline > period * 2) deadline = now + period;
-  return deadline;
-}
-
 }  // namespace renut::pacing

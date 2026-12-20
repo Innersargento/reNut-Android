@@ -68,9 +68,4 @@ struct GuestFrame {
   }
 };
 
-// D3D's GPU address of a CPU address.
-inline u32 GuestGpu(u32 address) {
-  return (((address >> 20) + 0x200) & 0x1000) + (address & 0x1FFFFFFF);
-}
-
 }  // namespace renut::d3d::port

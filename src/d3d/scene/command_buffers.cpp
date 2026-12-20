@@ -34,7 +34,6 @@
 #include <mutex>
 
 #include "platform/guest.h"
-#include "platform/guest.h"
 
 // The brake of BeginCommandBuffer: a thread that starts recording a buffer waits (at most 50 ms)
 // while more than this many published lists are waiting for the GPU backend. The console made it

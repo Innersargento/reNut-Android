@@ -22,7 +22,6 @@
 #include <rex/xenos/register.h>
 #include <rex/xenos/state.h>
 #include <rex/xenos/texture.h>
-#include <rex/xenos/ucode.h>
 #include <rex/memory.h>
 
 namespace renut::gpu {
@@ -46,25 +45,19 @@ class Shader {
   const uint32_t* ucode_dwords() const { return ucode_data_.data(); }
   size_t ucode_dword_count() const { return ucode_data_.size(); }
 
-  bool is_ucode_analyzed() const { return is_ucode_analyzed_; }
-  // Walks the control flow program: the following two are valid after it.
+  // Walks the control flow program to record the boolean constants it tests.
   void AnalyzeUcode();
 
   // Bitmap of the boolean constants the control flow tests (conditional exec, call and jump), a bit
   // per constant in words of 32.
   const uint32_t* bool_bitmap() const { return bool_bitmap_; }
-  // Whether an instruction that executes samples a texture into a register the shader goes on to use.
-  bool uses_texture_fetch_instruction_results() const { return uses_texture_fetch_instruction_results_; }
 
  private:
-  void GatherExec(uint32_t address, uint32_t count, uint32_t sequence);
-
   xenos::ShaderType shader_type_;
   uint64_t ucode_data_hash_;
   std::vector<uint32_t> ucode_data_;
   bool is_ucode_analyzed_ = false;
   uint32_t bool_bitmap_[256 / 32] = {};
-  bool uses_texture_fetch_instruction_results_ = false;
 };
 
 }  // namespace xshader

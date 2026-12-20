@@ -146,7 +146,6 @@ const HizBox* HiZ::HizBoxFor(
     key = (key ^ parts[i]) * 0xFF51AFD7ED558CCDull;
     key ^= key >> 32;
   }
-  hiz_last_box_key_ = key;
   HizFront& front = hiz_front_[key & (hiz_front_.size() - 1)];
   if (front.gen && front.key == key) {
     const HizBox& fb = hiz_pool_[front.slot];
@@ -348,7 +347,7 @@ bool HiZ::HizCullDraw(HostShader& vs, xenos::PrimitiveType prim_type, uint32_t i
   // seldom wholly outside: it counts as cold sooner and is sampled less often.
   const bool heavy = model.vid_indexed();
   const uint32_t cold_period = heavy ? 16 : 8;
-  if (backend.swap.hiz_skip_ && backend.hiz.mode_ == 2) {
+  if (backend.hiz.mode_ == 2) {
     const uint64_t index_word = index_info && index_info->guest_base
                                     ? (uint64_t(index_info->guest_base) << 32) | index_count
                                     : uint64_t(index_count);

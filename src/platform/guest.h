@@ -54,8 +54,6 @@ template <typename T = uint8_t*>
 T Physical(uint32_t address) {
   return reinterpret_cast<T>(VirtualBase() + (0xA0000000u | (address & 0x1FFFFFFFu)));
 }
-// A guest address in the physical views (0xA0000000 and up) as a physical address.
-inline uint32_t PhysicalAddress(uint32_t virtual_address) { return virtual_address & 0x1FFFFFFF; }
 
 // System memory the host code hands the guest (scratch lists, fence words); zeroed.
 uint32_t SystemAlloc(uint32_t size, uint32_t alignment, bool physical = false);

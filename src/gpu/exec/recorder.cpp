@@ -104,10 +104,7 @@ void Recorder::EmitDraw(const DrawPacket& pk, const DeferredSlot* slots, uint32_
   // Not from the recorder (the Hi-Z windows, the debug modes): nothing may be
   // in flight while this thread touches the bound state.
   if (!OnRecorder()) SyncRecorder();
-  if (OnRecorder()) {
-    backend.targets.emit_colors_ = pk.pass_colors;
-    backend.targets.emit_depth_ = pk.pass_depth;
-  } else {
+  if (!OnRecorder()) {
     backend.targets.color_count_of_pass_ = pk.pass_colors;
     backend.targets.depth_of_pass_ = pk.pass_depth;
   }

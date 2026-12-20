@@ -61,7 +61,6 @@
 #include <rex/ppc/context.h>
 #include <rex/ppc/recompiled_code.h>
 #include "platform/guest.h"
-#include "platform/guest.h"
 
 
 // Guest functions the front end calls, as the Direct3D it replaces does.
@@ -69,7 +68,6 @@ extern "C" {
 REX_FUNC(D3D_CDevice_KickOff);  // KickOff: more ring space
 REX_FUNC(sub_82265B90);  // XMemAlloc
 REX_FUNC(D3D_CDevice_SetFence);
-void __imp__D3D_InsertCallback(PPCContext& __restrict, uint8_t*);  // InsertCallback, the original
 void __imp__D3D_SynchronizeToPresentationInterval(PPCContext& __restrict, uint8_t*);  // SynchronizeToPresentationInterval
 }
 

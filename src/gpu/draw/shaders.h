@@ -36,8 +36,6 @@ struct Shaders {
   // same bytes, and its entry the container's own when the keys agree (ShaderStore::FindOwn).
   HostShader* FindOrMakeShader(xenos::ShaderType shader_type, uint64_t hash, const uint32_t* host_address,
                                uint32_t dword_count, uint64_t container = 0);
-  // Entries found by the container / by the keys, for loads that named a container.
-  uint32_t own_entries_ = 0, key_entries_ = 0;
   std::unordered_map<uint64_t, std::unique_ptr<HostShader>> shaders_;
   std::unordered_map<const uint32_t*, std::pair<uint32_t, HostShader*>> shader_lookup_;
   // In front of shader_lookup_, by address and length; cleared with it.

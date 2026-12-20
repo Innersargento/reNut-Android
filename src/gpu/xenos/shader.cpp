@@ -52,15 +52,6 @@ void Shader::AnalyzeUcode() {
         case ControlFlowOpcode::kCondExecPredClean:
         case ControlFlowOpcode::kCondExecPredCleanEnd:
           test_bool(cf.cond_exec.GetBoolAddress());
-          GatherExec(cf.cond_exec.GetAddress(), cf.cond_exec.GetCount(), cf.cond_exec.GetSequence());
-          break;
-        case ControlFlowOpcode::kExec:
-        case ControlFlowOpcode::kExecEnd:
-          GatherExec(cf.exec.GetAddress(), cf.exec.GetCount(), cf.exec.GetSequence());
-          break;
-        case ControlFlowOpcode::kCondExecPred:
-        case ControlFlowOpcode::kCondExecPredEnd:
-          GatherExec(cf.cond_exec_pred.GetAddress(), cf.cond_exec_pred.GetCount(), cf.cond_exec_pred.GetSequence());
           break;
         case ControlFlowOpcode::kCondCall:
           if (!cf.cond_call.IsUnconditional() && !cf.cond_call.IsPredicated()) test_bool(cf.cond_call.GetBoolAddress());
@@ -71,33 +62,6 @@ void Shader::AnalyzeUcode() {
         default:
           break;
       }
-    }
-  }
-}
-
-// The instructions of one exec clause: two bits of `sequence` each, bit 0 a fetch (else an ALU
-// instruction). Only texture fetches whose result reaches a register matter.
-void Shader::GatherExec(uint32_t address, uint32_t count, uint32_t sequence) {
-  for (uint32_t offset = address; offset < address + count; ++offset, sequence >>= 2) {
-    if ((uint64_t(offset) + 1) * 3 > ucode_data_.size()) break;
-    if (!(sequence & 0b01)) continue;
-    const auto& fetch = *reinterpret_cast<const FetchInstruction*>(ucode_data_.data() + offset * 3);
-    switch (fetch.GetOpcode()) {
-      case FetchOpcode::kTextureFetch:
-      case FetchOpcode::kGetTextureBorderColorFrac:
-      case FetchOpcode::kGetTextureComputedLOD:
-      case FetchOpcode::kGetTextureGradients:
-      case FetchOpcode::kGetTextureWeights: {
-        // A destination component taken from the fetched value (x to w), not a constant or a keep.
-        const uint32_t swizzle = fetch.GetTextureFetch().GetDestSwizzle();
-        for (uint32_t c = 0; c < 4; ++c) {
-          if (uint32_t(GetFetchDestinationComponentSwizzle(swizzle, c)) <= uint32_t(FetchDestinationSwizzle::kW)) {
-            uses_texture_fetch_instruction_results_ = true;
-          }
-        }
-      } break;
-      default:
-        break;
     }
   }
 }

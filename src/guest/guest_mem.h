@@ -36,7 +36,6 @@ struct be {
 using be16 = be<uint16_t>;
 using be32 = be<uint32_t>;
 using bes32 = be<int32_t>;
-using be64 = be<uint64_t>;
 using bef32 = be<float>;
 
 struct V4 {

@@ -128,7 +128,6 @@ void Targets::BeginFrame() {
   for (uint32_t index : retired_descriptor_slots_[backend.slot_]) {
     backend.set_2d_->setTexture(index, backend.white_2d_.get(), RenderTextureLayout::SHADER_READ);
     backend.NoteHeapWrite(GpuBackend::kHeap2D, index);
-    written_2d_[index] = {backend.white_2d_.get(), nullptr};
     free_descriptors_.push_back(index);
   }
   retired_descriptor_slots_[backend.slot_].clear();

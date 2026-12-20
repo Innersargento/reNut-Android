@@ -73,8 +73,6 @@ class GpuBackend final {
   // Lists the front end published are run by the worker itself.
   bool NativeWorkPending();
   void RunNativeWork();
-  bool wake_registered_ = false;
-  bool native_started_ = false;
   VkShaderModule pack_module_ = VK_NULL_HANDLE;
   VkPipelineLayout pack_layout_ = VK_NULL_HANDLE;
   VkShaderModule patch_modules_[2] = {};
@@ -201,7 +199,6 @@ class GpuBackend final {
   bool no_shadows_ = false;
   // renut_plume_no_bloom, followed live.
   bool no_bloom_ = false;
-  bool dedupe_descriptors_ = false;
   std::array<ResolvedLookup, kResolvedLookupSize> resolved_lookup_{};
   uint64_t resolved_lookup_serial_ = 1;
   uint64_t resolved_lookup_frame_ = UINT64_MAX;
@@ -339,7 +336,7 @@ inline RenderCommandList* Recorder::L() {
 inline bool Recorder::OnRecorder() const { return std::this_thread::get_id() == rec_thread_id_; }
 
 inline bool Recorder::RecActive() const {
-    return backend.swap.rec_enabled_;
+    return true;
   }
 
 inline uint32_t Targets::AllocateTextureDescriptor() {
@@ -350,17 +347,10 @@ inline uint32_t Targets::AllocateTextureDescriptor() {
     } else if (next_descriptor_ < kMaxTextures2D) {
       index = next_descriptor_++;
     }
-    written_2d_[index] = {};
     return index;
   }
 
 inline void Targets::SetTexture2D(uint32_t index, const RenderTexture* texture, const RenderTextureView* view) {
-    WrittenDescriptor& written = written_2d_[index];
-    if (backend.dedupe_descriptors_ && written.texture == texture && written.view == view) {
-      ++backend.recorder.descriptor_writes_skipped_;
-      return;
-    }
-    written = {texture, view};
     ++backend.recorder.descriptor_writes_;
     backend.set_2d_->setTexture(index, texture, RenderTextureLayout::SHADER_READ, view);
     backend.NoteHeapWrite(GpuBackend::kHeap2D, index);

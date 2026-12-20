@@ -29,7 +29,7 @@ struct Pipelines {
   // [0] and the first without [1]; and counts for the log.
   RenderGraphicsPipelineDesc predict_desc_[2];
   bool predict_desc_set_[2] = {};
-  uint64_t predict_added_ = 0, predict_known_ = 0, predict_unknown_ = 0, predict_exact_ = 0, predict_raised_ = 0;
+  uint64_t predict_added_ = 0, predict_known_ = 0, predict_exact_ = 0;
   std::unordered_set<uint64_t> drawn_programs_;
   // Turns the queued shader pairs into recipe groups, a few milliseconds at a
   // time; false when it could not make any (no draw yet to borrow a state from).

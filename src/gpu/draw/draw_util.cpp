@@ -23,7 +23,6 @@
 #include <rex/xenos/packet.h>
 #include <rex/xenos/register.h>
 #include <rex/xenos/state.h>
-#include <rex/xenos/texture.h>
 #include <rex/xenos/ucode.h>
 #include "platform/log.h"
 #include <rex/math.h>

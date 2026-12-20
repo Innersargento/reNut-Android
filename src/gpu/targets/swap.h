@@ -13,15 +13,12 @@ struct Swap {
   void IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbuffer_width, uint32_t frontbuffer_height);
   uint32_t adaptive_mode_ = 1;
   uint32_t bc_mode_ = 1;
-  bool keep_streams_ = true;
-  bool depth_alias_ = true;
   // What exporting shaders write stays on the GPU: the draws that read it are
   // served from the export buffers. Copying it back to guest memory a few
   // frames late overwrote memory the game had freed and reused (its asserts
   // fired, then it wrote through garbage pointers or fed the CP garbage), so
   // it is only done, for debugging, while <files>/plume-writeback exists.
   bool writeback_ = false;
-  bool writeback_fast_ = true;
   // Debug: <files>/plume-snap holds "<hex address> <n>": the n-th resolve of
   // the frame into that address is copied aside and presented instead of the
   // front buffer, to see an intermediate pass on screen.
@@ -61,10 +58,6 @@ struct Swap {
   // renut_plume_shadow_min_indices: shadow casters (depth-only draws into a shadow map)
   // with fewer indices than this are dropped; 0 keeps them all.
   uint32_t shadow_min_indices_ = 0;
-  // files/plume-hizskip: 0 tests every draw, 1 (default) samples the meshes that are
-  // almost never culled.
-  bool hiz_skip_ = true;
-  bool rec_enabled_ = true;
 };
 
 }  // namespace renut::gpu

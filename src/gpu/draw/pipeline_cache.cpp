@@ -538,9 +538,7 @@ bool Pipelines::PredictPipelines() {
   if (added || exact || raised) p.changed.notify_all();
   predict_added_ += added;
   predict_known_ += known;
-  predict_unknown_ += unknown;
   predict_exact_ += exact;
-  predict_raised_ += raised;
   if (done && (added || unknown || raised)) {
     REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume predicted {} new programs from {} shader pairs ({} already known, of which {} listed "
                 "ones the loading scene now waits for; {} without a recompiled shader; {} whole pipelines from pass "

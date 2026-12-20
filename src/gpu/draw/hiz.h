@@ -51,7 +51,6 @@ struct HiZ {
   // True when nothing of the draw can reach the target.
   bool HizCullDraw(HostShader& vs, xenos::PrimitiveType prim_type, uint32_t index_count,
                    const IndexBufferInfo* index_info, bool color_pass);
-  uint64_t hiz_last_box_key_ = 0;
   bool hiz_stage_timing_ = false;
   // renut_plume_hiz: 0 off, 1 counts what could be dropped, 2 drops the draws whose box lies
   // wholly outside the frustum or the scissor (exact).

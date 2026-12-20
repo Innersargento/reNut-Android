@@ -169,7 +169,7 @@ bool Streams::RepackedStream(uint32_t address, uint32_t size, xenos::Endian endi
                                            const std::pair<uint32_t, uint32_t>* elements, uint32_t element_count,
                                            RenderBuffer*& buffer, uint64_t& offset) {
   buffer = backend.draw.upload_.get();
-  if (!backend.swap.keep_streams_ || !address || !size || size > (4u << 20)) {
+  if (!address || !size || size > (4u << 20)) {
     return UploadRepacked(address, size, endian, elements, element_count, offset);
   }
   DrainWatchHits();
@@ -236,7 +236,7 @@ bool Streams::GuestStream(uint32_t address, uint32_t size, xenos::Endian endian,
   // Streams are kept up to this much in all; past it they are copied as before.
   const uint64_t kKeptBudget = kept_budget_;
   buffer = backend.draw.upload_.get();
-  if (!backend.swap.keep_streams_ || !address || !size || size > (32u << 20)) {
+  if (!address || !size || size > (32u << 20)) {
     return UploadGuest(address, size, endian, offset);
   }
   DrainWatchHits();

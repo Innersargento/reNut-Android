@@ -128,7 +128,7 @@ bool Resolve::ExecuteResolve(const ResolveCopy& copy, const ResolveSurfaces& sur
       // A depth map taken whole into a texture of exactly its size (the
       // shadow maps) is not copied: see AliasDepthResolve. Anything else - the
       // scene's depth with its stencil, a part of a surface - copies as before.
-      if (backend.swap.depth_alias_ && copying_depth && !with_stencil && source->depth && source->texture &&
+      if (copying_depth && !with_stencil && source->depth && source->texture &&
           source->samples == 1 &&
           sx == 0 && sy == 0 && ox == 0 && oy == 0 &&
           w == source->width && h == source->height && object_w == w && object_h == h) {

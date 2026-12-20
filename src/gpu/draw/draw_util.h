@@ -162,7 +162,6 @@ bits::RB_DEPTHCONTROL GetNormalizedDepthControl(const DrawState& st, xenos::EDRA
 // a primitive in the [0.5, 1) range (the worst case that forward depth reaches
 // very quickly, at nearly `2 * near clipping plane distance`) is 2 ^ (-1 - 23),
 // or 2^-24, and this factor is almost 2^24.
-constexpr float kD3D10PolygonOffsetFactorUnorm24 = float((UINT32_C(1) << 24) - 1);
 
 // For a host floating-point depth buffer, the integer value of the depth bias
 // is roughly how many ULPs primitives should be separated by.
@@ -193,7 +192,6 @@ constexpr float kD3D10PolygonOffsetFactorUnorm24 = float((UINT32_C(1) << 24) - 1
 // and the maximum Z value in the primitive will have an exponent lowered by 1,
 // thus the result will also have an exponent lowered by 1 - exactly what's
 // needed for remapping 0...1 to 0...0.5.
-constexpr float kD3D10PolygonOffsetFactorFloat24 = float(UINT32_C(1) << (21 + 3));
 
 // For hosts not supporting separate front and back polygon offsets, returns the
 // polygon offset for the face which likely needs the offset the most (and that

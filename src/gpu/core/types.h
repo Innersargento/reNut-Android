@@ -334,14 +334,6 @@ namespace renut::gpu {
     }
   };
 
-  // Debug (files/plume-dedupe-desc): a 2D descriptor already holding this texture and view is not
-  // written again. The set is bound whole and read by the GPU when the draws run, so a write into
-  // it while an earlier frame is still running races with that frame's reads, whatever it writes.
-  struct WrittenDescriptor {
-    const RenderTexture* texture = nullptr;
-    const RenderTextureView* view = nullptr;
-  };
-
   struct ResolvedLookup {
     uint32_t address = 0;
     uint64_t serial = 0;

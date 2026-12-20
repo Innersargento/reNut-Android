@@ -24,8 +24,6 @@
 #include <mutex>
 #include <unordered_set>
 
-#include "platform/guest.h"
-
 #include "d3d/device/getters.h"
 #include "d3d/frontend/native_d3d.h"
 #include "d3d/device/internal.h"

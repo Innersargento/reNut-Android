@@ -40,8 +40,6 @@ constexpr RenderFormat kVertexUscaled1010102 = RenderFormat::R8G8_SINT;
 
 RenderFormat VertexFormat(uint32_t format, bool is_signed, bool normalized, InputDecode& decode);
 
-bool IsSixteenBitFormat(uint32_t format);
-
 // Xenos k_11_11_10 (vertex format 17) keeps X in the low 10 bits and Y and Z
 // in 11 bits each; k_10_11_11 (16) is the other way round (X and Y 11 bits, Z
 // 10). tfetchR11G11B10 in the recompiled shaders decodes only the second

@@ -38,7 +38,6 @@
 
 // The session's own Vulkan loader (the bundled driver), opened by android_vulkan_loader.cpp.
 void* renutXenosVulkanSymbol(const char* name);
-void renutSetPlumeVulkanEntry(PFN_vkGetInstanceProcAddr entry);
 
 
 
@@ -199,7 +198,6 @@ struct PipelineCache {
   std::atomic<bool> dirty{false};
   std::atomic<bool> saving{false};
   std::chrono::steady_clock::time_point saved{};
-  std::atomic<uint64_t> found{0}, compiled{0};
 };
 PipelineCache pipeline_cache;
 
@@ -475,8 +473,6 @@ void SavePlumePipelineCache(bool now) {
   }).detach();
 }
 
-bool PlumeScaledVertexFormats() { return layer.scaled_vertex.load(std::memory_order_relaxed); }
-
 bool PlumeQualcommDriver() { return layer.qualcomm.load(std::memory_order_relaxed); }
 bool PlumeArmDriver() { return layer.arm.load(std::memory_order_relaxed); }
 bool PlumeTurnipDriver() { return layer.turnip.load(std::memory_order_relaxed); }
@@ -492,11 +488,6 @@ std::string PlumeDriverText() {
 }
 bool PlumePerDrawTextures() { return layer.per_draw_textures.load(std::memory_order_relaxed); }
 void PlumeSetBcAsEtc2(bool on) { layer.bc_as_etc2.store(on, std::memory_order_relaxed); }
-
-void PlumePipelineCacheCounts(uint64_t* found, uint64_t* compiled) {
-  *found = pipeline_cache.found.load(std::memory_order_relaxed);
-  *compiled = pipeline_cache.compiled.load(std::memory_order_relaxed);
-}
 
 void InstallVulkanLayer();
 void VulkanLayerDeviceCreated(bool buffer_device_address);
@@ -525,7 +516,6 @@ bool PlumeRenderer::Start(PlumeWindow* window, std::string* error) {
     auto entry = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
         renutXenosVulkanSymbol("vkGetInstanceProcAddr"));
     Require(entry, "Plume: carregador Vulkan da sessão indisponível.");
-    renutSetPlumeVulkanEntry(entry);
     std::unique_ptr<PlumeRenderer> renderer(new PlumeRenderer());
     auto& s = *renderer->state_;
     s.api = std::make_unique<VulkanInterface>();
@@ -740,7 +730,6 @@ VkResult CreatePipelines(VkDevice device, uint32_t count, const Info* infos, con
     result = create(device, shared, 1, &info, allocator, pipelines);
   }
   if (result != VK_PIPELINE_COMPILE_REQUIRED) {
-    if (result == VK_SUCCESS) c.found.fetch_add(1, std::memory_order_relaxed);
     return result;
   }
   info.flags = infos->flags;
@@ -760,7 +749,6 @@ VkResult CreatePipelines(VkDevice device, uint32_t count, const Info* infos, con
     }
     vkDestroyPipelineCache(device, own, nullptr);
   }
-  if (result == VK_SUCCESS) c.compiled.fetch_add(1, std::memory_order_relaxed);
   return result;
 }
 }  // namespace

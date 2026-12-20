@@ -83,8 +83,6 @@ struct DrawState {
   const bits::RB_BLENDCONTROL& BlendControl(uint32_t target) const {
     return target ? blend_control123[target - 1] : blend_control0;
   }
-  float VertexFloat(uint32_t i) const { return AsFloat(float_constants[i]); }
-  float PixelFloat(uint32_t i) const { return AsFloat(float_constants[kPixelConstants + i]); }
   const uint32_t* VertexConstants() const { return float_constants; }
   const uint32_t* PixelConstants() const { return float_constants + kPixelConstants; }
 

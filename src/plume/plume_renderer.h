@@ -34,9 +34,6 @@ void SetPlumePipelineCachePath(const std::string& path);
 // Writes out what is new, if anything. Worth calling often, since the process is
 // usually killed rather than shut down; `now` skips the minimum interval.
 void SavePlumePipelineCache(bool now = false);
-// Whether the device takes the *_USCALED / *_SSCALED vertex formats (false on Qualcomm's own Adreno driver,
-// where the layer retypes the vertex modules instead). Known once the renderer has started.
-bool PlumeScaledVertexFormats();
 // Whether the device runs Qualcomm's own Adreno driver (VK_DRIVER_ID_QUALCOMM_PROPRIETARY), which gets the few
 // workarounds Turnip does not need. Known once the renderer has started.
 bool PlumeQualcommDriver();
@@ -58,8 +55,6 @@ bool PlumePerDrawTextures();
 // Images and views of the BC formats are made in the ETC2/EAC format of the same block size, for a Mali that
 // samples ETC2 but not BC (the GPU backend transcodes the blocks: etc2_transcode.h). Set before any is made.
 void PlumeSetBcAsEtc2(bool on);
-// Pipelines since launch that the cache already had, and that were compiled.
-void PlumePipelineCacheCounts(uint64_t* found, uint64_t* compiled);
 // Whether a queue submission or a fence wait has answered VK_ERROR_DEVICE_LOST: the
 // GPU faulted, and every later call says the same.
 bool PlumeDeviceLost();

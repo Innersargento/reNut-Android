@@ -112,10 +112,6 @@ struct Targets {
   uint64_t slice_origin_ = 0;
   RenderFramebuffer* bound_framebuffer_ = nullptr;
   bool state_bound_ = false;
-  // The pass attachments of the draw being recorded, on the recorder's side
-  // (color_count_of_pass_ is this thread's, read by IssueDraw).
-  uint32_t emit_colors_ = 0;
-  bool emit_depth_ = false;
   std::unordered_map<uint64_t, Target> targets_;
   std::unordered_map<uint64_t, std::unique_ptr<RenderFramebuffer>> framebuffers_;
   // Keyed by guest address and host format: N&B reuses an address within a
@@ -131,7 +127,6 @@ struct Targets {
   std::array<std::vector<uint32_t>, kPlumeFramesInFlight> retired_descriptor_slots_;
   std::vector<uint32_t> free_descriptors_;
   uint32_t AllocateTextureDescriptor();
-  std::array<WrittenDescriptor, kMaxTextures2D> written_2d_ = {};
   void SetTexture2D(uint32_t index, const RenderTexture* texture, const RenderTextureView* view = nullptr);
   // Volumes and stacks share the 3D set, cube maps have their own; both are far
   // smaller than the 2D one and recycled the same way.

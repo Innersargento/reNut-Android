@@ -87,9 +87,7 @@ HostShader* Shaders::FindOrMakeShader(xenos::ShaderType shader_type, uint64_t ha
       shader->entry = backend.pipelines.store_->FindOwn(container, shader->loose_key);
       if (shader->entry) {
         shader->container = container;
-        ++own_entries_;
       } else {
-        ++key_entries_;
         static uint32_t logged = 0;
         if (logged < 16) {
           ++logged;

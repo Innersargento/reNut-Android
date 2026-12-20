@@ -274,10 +274,6 @@ RenderFormat VertexFormat(uint32_t format, bool is_signed, bool normalized, Inpu
   }
 }
 
-bool IsSixteenBitFormat(uint32_t format) {
-  return format == 25 || format == 26 || format == 31 || format == 32;
-}
-
 uint32_t RepackFormat17(uint32_t word) {
   auto signed_field = [](uint32_t value, int bits) { return int32_t(value << (32 - bits)) >> (32 - bits); };
   const float x = std::max(-1.0f, float(signed_field(word & 0x3FF, 10)) / 511.0f);

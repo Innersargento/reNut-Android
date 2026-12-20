@@ -273,7 +273,7 @@ uint32_t Textures::GetGuestTexture(const xenos::TextureFetch& fetch) {
     return texture.descriptor;
   }
   texture.checked_frame = backend.swaps_;
-  if (backend.swap.keep_streams_ && !texture.watched) {
+  if (!texture.watched) {
     // Watch first, hash second, so that a write landing in between is seen.
     texture.watch_begin = {UINT32_MAX, UINT32_MAX};
     texture.watch_end = {0, 0};
