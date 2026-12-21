@@ -29,33 +29,31 @@ List& Current(uint32_t dev) {
   auto it = g_front.recording.find(dev);
   if (it != g_front.recording.end() && it->second) return *it->second;
   if (g_front.main_device && dev != g_front.main_device) {
-    Bump(g_counts.foreign_immediate);
-    if (t_function < g_foreign.size()) Bump(g_foreign[t_function]);
-    g_foreign_device.store(dev, std::memory_order_relaxed);
+    // Immediate call on a secondary device: restore its window scissor below.
   }
   PutBackClip(dev, *g_front.immediate);
   return *g_front.immediate;
 }
 
 void Publish() {
-  if (g_front.immediate->words.empty()) return;
-  std::shared_ptr<const List> done = std::move(g_front.immediate);
-  g_front.immediate = std::make_shared<List>();
-  g_front.immediate->words.reserve(done->words.size());
-  {
-    std::lock_guard lock(g_front.published_mutex);
-    g_front.published.push_back(std::move(done));
-  }
-  Bump(g_counts.publishes);
-  g_counts.lists_published.fetch_add(1, std::memory_order_relaxed);
-  if (g_front.sync_recording) {
-    g_work_pending.store(true, std::memory_order_release);
-    std::shared_ptr<std::function<void()>> wake;
+  if (!g_front.immediate->words.empty()) {
+    std::shared_ptr<const List> done = std::move(g_front.immediate);
+    g_front.immediate = std::make_shared<List>();
+    g_front.immediate->words.reserve(done->words.size());
     {
-      std::lock_guard lock(g_wake_mutex);
-      wake = g_wake;
+      std::lock_guard lock(g_front.published_mutex);
+      g_front.published.push_back(std::move(done));
     }
-    if (wake && *wake) (*wake)();
+    g_counts.lists_published.fetch_add(1, std::memory_order_relaxed);
+    if (g_front.sync_recording) {
+      g_work_pending.store(true, std::memory_order_release);
+      std::shared_ptr<std::function<void()>> wake;
+      {
+        std::lock_guard lock(g_wake_mutex);
+        wake = g_wake;
+      }
+      if (wake && *wake) (*wake)();
+    }
   }
 }
 
@@ -67,7 +65,6 @@ uint32_t ScratchAlloc(uint32_t bytes) {
     }
   });
   if (!g_scratch.base) {
-    Bump(g_counts.no_scratch);
     return 0;
   }
   bytes = (bytes + 63) & ~63u;
@@ -86,5 +83,37 @@ uint32_t ProgramSlot() {
   }
   return slot;
 }
+
+bool RecordPresent(uint32_t frontbuffer, uint32_t width, uint32_t height) {
+  std::lock_guard lock(g_front.mutex);
+  if (!g_front.sync_recording || !g_front.main_device) return false;
+  uint8_t* base = renut::host::VirtualBase();
+  if (!base) return false;
+  const uint32_t dev = g_front.main_device, block = U32(base, dev + 10896);
+  if (!block) return false;
+  const uint32_t next = U32(base, dev + 21628);
+  const bool stamped = next - U32(base, dev + 21624) < 6;
+  List& list = *g_front.immediate;
+  list.words.push_back(kOpPresent);
+  list.words.push_back(Phys(frontbuffer));
+  list.words.push_back(width);
+  list.words.push_back(height);
+  list.words.push_back(stamped ? Phys(block + (16 + (next & 7)) * 4) : 0);
+  list.words.push_back(stamped ? Phys(block + (16 + ((next + 1) & 7)) * 4) : 0);
+  return true;
+}
+
+void NoteListExecuted() { g_counts.lists_executed.fetch_add(1, std::memory_order_relaxed); }
+
+void SetExecutorBusy(bool busy) { g_executor_busy.fetch_add(busy ? 1 : -1, std::memory_order_relaxed); }
+
+void SetWake(std::function<void()> wake) {
+  std::lock_guard lock(g_wake_mutex);
+  g_wake = wake ? std::make_shared<std::function<void()>>(std::move(wake)) : nullptr;
+}
+
+bool WorkPending() { return g_work_pending.load(std::memory_order_acquire); }
+
+void TakeWorkPending() { g_work_pending.store(false, std::memory_order_release); }
 
 }  // namespace renut::native_d3d

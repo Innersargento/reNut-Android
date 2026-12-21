@@ -12,7 +12,4 @@
 // native front end's and the other ports') run as they do for the original.
 namespace renut::d3d::port {
 
-// Registers the handlers.
-void RegisterFrame();
-
 }  // namespace renut::d3d::port

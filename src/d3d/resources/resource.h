@@ -35,9 +35,26 @@ void UnlockVertexBuffer(u32 buffer);
 void UnlockSurfaceRect(u32 surface);
 void UnlockArrayTextureRect(u32 texture);
 void UnlockConstantBuffer(u32 buffer);
+void UnlockResource(u32 resource, u32 base_address, u32 mip_address);
 
 // D3DResource_Destroy: waits for the resource's fence, frees its data and header.
 void DestroyResource(u32 resource);
+
+void BlockSizeOfGpuFormat(u32 format, u32 width_va, u32 height_va);
+u32 MaxMipLevels(u32 width, u32 height, u32 depth, u32 border);
+void Get2DSurfaceDesc(u32 texture, u32 level, u32 desc);
+void Get3DSurfaceDesc(u32 texture, u32 level, u32 desc);
+void GetTextureDimensions(u32 texture, u32 width_va, u32 height_va, u32 depth_va);
+u32 AlignTextureDimensionsVa(u32 width_va, u32 height_va, u32 depth_va, u32 bpp, u32 format,
+                             u32 dimension, bool tiled);
+u32 MipTailOffsetVa(u32 level, u32 width, u32 height, u32 depth, u32 row_pitch, u32 slice_pitch,
+                    u32 format, u32 x_va, u32 y_va, u32 z_va);
+u32 FindTextureSizeVa(u32 width, u32 height, u32 depth, u32 levels, u32 format, u32 dimension,
+                      bool tiled, bool packed, u32 border, u32 pitch,
+                      u32 out_width_va, u32 out_base_va, u32 out_mips_va);
+void SetTextureHeaderVa(u32 type, u32 width, u32 height, u32 depth, u32 levels, u32 usage,
+                        u32 format, u32 packing, u32 border, u32 exp_adjust, u32 pitch,
+                        u32 header_va, u32 base_size_va, u32 mip_size_va);
 
 // D3D's subresource layout (D3D_GetSubresourceLayout): where one level and array slice of a texture
 // lies, and its dimensions.

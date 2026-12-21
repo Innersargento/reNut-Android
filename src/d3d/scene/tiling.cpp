@@ -275,14 +275,8 @@ bool AllocateEdramMemory(PPCContext& ctx, uint8_t* base) {
 
 }  // namespace
 
-void RegisterTiling() {
-  SetHandler(kD3DDevice_BeginTiling, BeginTiling);
-  SetHandler(kD3DDevice_EndTiling, EndTiling);
-}
-
-
-void RegisterEdram() {
-  SetHandler(kD3D_AllocateEdramMemory, AllocateEdramMemory);
-}
+bool Handle_D3DDevice_BeginTiling(PPCContext& ctx, uint8_t* base) { return BeginTiling(ctx, base); }
+bool Handle_D3DDevice_EndTiling(PPCContext& ctx, uint8_t* base) { return EndTiling(ctx, base); }
+bool Handle_D3D_AllocateEdramMemory(PPCContext& ctx, uint8_t* base) { return AllocateEdramMemory(ctx, base); }
 
 }  // namespace renut::d3d::port

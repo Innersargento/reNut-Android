@@ -270,8 +270,6 @@ bool Swap(PPCContext& ctx, uint8_t* base) {
 
 }  // namespace
 
-void RegisterSwap() {
-  SetHandler(kD3DDevice_Swap, Swap);
-}
+bool Handle_D3DDevice_Swap(PPCContext& ctx, uint8_t* base) { return Swap(ctx, base); }
 
 }  // namespace renut::d3d::port

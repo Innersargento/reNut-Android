@@ -303,7 +303,6 @@ void LiteralConstants(Device& d, uint32_t header, uint32_t physical) {
     const uint32_t source = U32(d.base, entry + 4) + physical;
     entry += 8;
     d.out.StateFromGuest(d.base, RENUT_STATE_WORD(float_constants) + constant * 4, Cpu(Phys(source)), dwords);
-    Bump(g_counts.literal_blocks);
   }
 }
 
@@ -330,7 +329,6 @@ void PatchAndLoad(Device& d, uint32_t match_ps, uint32_t shader, uint32_t progra
   S64(d.base, d.dev + 11840, U64(d.base, d.dev + 12536));
   S64(d.base, d.dev + 11832, U64(d.base, d.dev + 12528));
   d.out.Shader(0, address, dwords, NameShader(d, shader, false), declared, count, binding);
-  Bump(g_counts.patched_loads);
 }
 
 uint64_t PendingHiZEnable(Device& d, uint64_t mask) {
@@ -374,7 +372,6 @@ uint64_t PendingHiZEnable(Device& d, uint64_t mask) {
   if (v & 2) {
     if ((b41 & 4) && (U32(base, dev + 13504) == 0 || U32(base, dev + 13512) == 1)) {
       S8(base, dev + 10941, b41 & 0xFB);
-      Bump(g_counts.hiz_events);
     }
   } else if ((r7 & 1) && (depth & 4)) {
     const uint32_t zfunc = (depth >> 4) & 7;
@@ -432,7 +429,6 @@ uint64_t PendingShaders(Device& d, uint64_t r20) {
       const uint32_t address = Phys(U32(base, info + 40) + U32(base, ps + 24));
       const uint32_t dwords = U32(base, info + 44) >> 2;
       d.out.Shader(1, address, dwords, NameShader(d, ps, true), nullptr, 0, 0);
-      Bump(g_counts.shader_loads);
       uint32_t mc = U32(base, dev + 10580);
       S32(base, dev + 10536, U32(base, r28 + 24));
       if ((mc & 7) != 4) {
@@ -514,11 +510,9 @@ uint64_t PendingShaders(Device& d, uint64_t r20) {
         port::BoundFetches(vs, uint32_t(binding), bound);
     d.out.Shader(0, address, dwords, NameShader(d, vs, false), bound, bound_count, uint32_t(binding));
     S32(base, vs + uint32_t(binding) * 416 + 64, U32(base, dev + 10908));
-    Bump(g_counts.shader_loads);
   };
   if (U8(base, dev + 10940) & 0x40) {
     // Predicated tiling: the band variants once, unpredicated.
-    Bump(g_counts.predicated_tiling);
     if (r20 & 8) {
       r20 &= ~uint64_t(8);
     }
@@ -542,7 +536,6 @@ uint64_t PendingShaders(Device& d, uint64_t r20) {
 void Flush(Device& d, const uint64_t (&masks)[5]) {
   uint8_t* base = d.base;
   const uint32_t dev = d.dev;
-  Bump(g_counts.flushes);
   const uint64_t d0 = masks[0], d1 = masks[1], d3 = masks[3], d4 = masks[4];
   uint64_t d2 = masks[2];
   if (d0) {
@@ -558,7 +551,6 @@ void Flush(Device& d, const uint64_t (&masks)[5]) {
     if (U64(base, dev + kPredicatedMask) & d2) {
       // SetPending_Predicated (D3D_EmitSurfaceState): predicated tiling's band
       // windows. One pass on the host; counted to see it never comes.
-      Bump(g_counts.set_pending_predicated);
     }
     if (d2 & 0xFFF) MappedStates(d, d2 << 52, kPipelineMap.word, dev + kRegs2200);
     if (d2 & (0xFFFFull << 42)) {
@@ -594,7 +586,6 @@ void FlushRenderStates(Device& d) {
   const uint32_t dev = d.dev;
   uint64_t d2 = U64(base, dev + 16);
   if (d2) {
-    if (U64(base, dev + kPredicatedMask) & d2) Bump(g_counts.set_pending_predicated);
     if (d2 & 0xFFF) {
       MappedStates(d, d2 << 52, kPipelineMap.word, dev + kRegs2200);
       d2 &= ~0xFFFull;

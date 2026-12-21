@@ -215,6 +215,11 @@ bool InitializeHardwareDevice(PPCContext& ctx, uint8_t* base) {
 
 }  // namespace
 
-void RegisterStartup() { SetHandler(kD3D_InitializeHardwareDevice, InitializeHardwareDevice); }
+bool Handle_D3D_InitializeHardwareDevice(PPCContext& ctx, uint8_t* base) { return InitializeHardwareDevice(ctx, base); }
+bool Handle_D3D_InitializePresentationParameters(PPCContext& ctx, uint8_t* base) {
+  Frame caller{ctx, base, ctx.r1.u32};
+  ctx.r3.u32 = InitializePresentationParameters(caller, ctx.r3.u32, ctx.r4.u32);
+  return true;
+}
 
 }  // namespace renut::d3d::port

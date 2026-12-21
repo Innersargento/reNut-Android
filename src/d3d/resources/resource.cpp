@@ -1307,8 +1307,74 @@ void UnlockVertexBuffer(u32 buffer) { D3DVertexBuffer_Unlock_hook(buffer); }
 void UnlockSurfaceRect(u32 surface) { D3DSurface_UnlockRect_hook(surface); }
 void UnlockArrayTextureRect(u32 texture) { D3DArrayTexture_UnlockRect_hook(texture); }
 void UnlockConstantBuffer(u32 buffer) { D3DConstantBuffer_Unlock_hook(buffer); }
+void UnlockResource(u32 resource, u32 base_address, u32 mip_address) {
+  D3D_UnlockResource_hook(resource, base_address, mip_address);
+}
 
 void DestroyResource(u32 resource) { DestroyGuestResource(resource); }
+
+void BlockSizeOfGpuFormat(u32 format, u32 width_va, u32 height_va) {
+  u32 w = 1, h = 1;
+  BlockSize(format, w, h);
+  if (width_va) StoreU32(width_va, w);
+  if (height_va) StoreU32(height_va, h);
+}
+u32 MaxMipLevels(u32 width, u32 height, u32 depth, u32 border) {
+  return GetMaxMipLevels(width, height, depth, border);
+}
+void Get2DSurfaceDesc(u32 texture, u32 level, u32 desc) {
+  Get2DSurfaceDesc(texture, level, Mapped(Ptr<be_u32>(desc)));
+}
+void Get3DSurfaceDesc(u32 texture, u32 level, u32 desc) {
+  Get3DSurfaceDesc(texture, level, Mapped(Ptr<be_u32>(desc)));
+}
+void GetTextureDimensions(u32 texture, u32 width_va, u32 height_va, u32 depth_va) {
+  u32 w = 1, h = 1, d = 1;
+  TextureDimensions(texture, w, h, d);
+  if (width_va) StoreU32(width_va, w);
+  if (height_va) StoreU32(height_va, h);
+  if (depth_va) StoreU32(depth_va, d);
+}
+u32 AlignTextureDimensionsVa(u32 width_va, u32 height_va, u32 depth_va, u32 bpp, u32 format,
+                             u32 dimension, bool tiled) {
+  u32 w = width_va ? LoadU32(width_va) : 0;
+  u32 h = height_va ? LoadU32(height_va) : 0;
+  u32 d = depth_va ? LoadU32(depth_va) : 0;
+  const u32 result = AlignTextureDimensions(w, h, d, bpp, format, dimension, tiled);
+  if (width_va) StoreU32(width_va, w);
+  if (height_va) StoreU32(height_va, h);
+  if (depth_va) StoreU32(depth_va, d);
+  return result;
+}
+u32 MipTailOffsetVa(u32 level, u32 width, u32 height, u32 depth, u32 row_pitch, u32 slice_pitch,
+                    u32 format, u32 x_va, u32 y_va, u32 z_va) {
+  u32 x = 0, y = 0, z = 0;
+  const u32 result = MipTailOffset(level, width, height, depth, row_pitch, slice_pitch, format, x, y, z);
+  if (x_va) StoreU32(x_va, x);
+  if (y_va) StoreU32(y_va, y);
+  if (z_va) StoreU32(z_va, z);
+  return result;
+}
+u32 FindTextureSizeVa(u32 width, u32 height, u32 depth, u32 levels, u32 format, u32 dimension,
+                      bool tiled, bool packed, u32 border, u32 pitch,
+                      u32 out_width_va, u32 out_base_va, u32 out_mips_va) {
+  u32 ow = 0, ob = 0, om = 0;
+  const u32 result = FindTextureSize(width, height, depth, levels, format, dimension,
+                                     tiled, packed, border, pitch, ow, ob, om);
+  if (out_width_va) StoreU32(out_width_va, ow);
+  if (out_base_va) StoreU32(out_base_va, ob);
+  if (out_mips_va) StoreU32(out_mips_va, om);
+  return result;
+}
+void SetTextureHeaderVa(u32 type, u32 width, u32 height, u32 depth, u32 levels, u32 usage,
+                        u32 format, u32 packing, u32 border, u32 exp_adjust, u32 pitch,
+                        u32 header_va, u32 base_size_va, u32 mip_size_va) {
+  u32 bs = 0, ms = 0;
+  SetTextureHeader(type, width, height, depth, levels, usage, format, packing,
+                   border, exp_adjust, pitch, header_va, bs, ms);
+  if (base_size_va) StoreU32(base_size_va, bs);
+  if (mip_size_va) StoreU32(mip_size_va, ms);
+}
 
 void GetSurfaceDesc(u32 surface, u32 desc) { D3DSurface_GetDesc_hook(surface, Mapped(Ptr<be_u32>(desc))); }
 void GetVolumeDesc(u32 volume, u32 desc) { D3DVolume_GetDesc_hook(volume, Mapped(Ptr<be_u32>(desc))); }

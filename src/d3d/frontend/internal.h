@@ -73,7 +73,6 @@ void __imp__D3D_SynchronizeToPresentationInterval(PPCContext& __restrict, uint8_
 
 namespace renut::native_d3d {
 
-using renut::d3d::Bump;
 using renut::d3d::Function;
 
 // ---------------------------------------------------------------------------
@@ -132,32 +131,9 @@ inline uint32_t DrawSerial() { return g_draw_serial.fetch_add(1, std::memory_ord
 inline thread_local uint32_t t_function = 0;  // the Direct3D function this thread is in
 
 // Calls of a device other than the one that swaps, made while it records
-// nothing, go into the immediate list; the report names them. On the console
-// they go into that device's own ring, so what they set (the window scissor
-// above all: SetSurfaceClip writes it straight into the ring) never reaches
-// the swapping device's draws, so each device's window scissor is put back before its calls.
-inline std::array<std::atomic<uint64_t>, renut::d3d::kFunctionCount> g_foreign{};
-inline std::atomic<uint32_t> g_foreign_device{0};
-inline std::atomic<uint64_t> g_foreign_clip{0}, g_foreign_doorbells{0};
-constexpr const char* kFunctionNames[] = {
-#define X(name) #name,
-#include "d3d/hooks/functions.h"
-#undef X
-};
-
-// ---------------------------------------------------------------------------
-// Counters for the report.
-
+// Counters read by the sync logic.
 inline struct Counters {
-  std::atomic<uint64_t> draws{0}, flushes{0}, shader_loads{0}, patched_loads{0}, literal_blocks{0};
-  std::atomic<uint64_t> screen_extent{0}, predicated_tiling{0}, set_pending_predicated{0};
-  std::atomic<uint64_t> begin_vertices{0}, markers{0}, runs{0}, recordings{0}, publishes{0};
-  std::atomic<uint64_t> no_scratch{0}, hiz_events{0}, unknown_runs{0}, nested_recordings{0};
-  std::atomic<uint64_t> surface_clips{0}, tiled_surface_clips{0}, foreign_immediate{0}, devices{0};
-  std::atomic<uint64_t> fences{0}, presents{0}, callbacks{0}, doorbells{0}, native_doorbells{0};
-  std::atomic<uint64_t> stuck_waits{0}, lists_published{0}, lists_executed{0}, indexed_up{0}, brake_timeouts{0};
-  std::atomic<uint64_t> effect_records{0}, doorbells_skipped{0};
-  std::atomic<uint64_t> worker_runs{0};
+  std::atomic<uint64_t> lists_published{0}, lists_executed{0}, brake_timeouts{0};
 } g_counts;
 
 // A published list wakes the worker, which runs the lists itself: the ring carries nothing.

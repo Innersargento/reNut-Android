@@ -5,7 +5,4 @@
 // bit marker) stay the recompiled game's, called as the originals call them.
 namespace renut::d3d::port {
 
-void RegisterTiling();            // BeginTiling, EndTiling
-void RegisterEdram();
-
 }  // namespace renut::d3d::port

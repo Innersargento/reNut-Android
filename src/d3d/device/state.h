@@ -12,14 +12,16 @@ namespace renut::d3d::port {
 // The setters write the shadow state exactly as the recompiled ones do.
 void SetRenderState(Device device, u32 state, u32 value);
 void SetSamplerState(Device device, u32 sampler, u32 state, u32 value);
+// The getters: the value as Direct3D reports it.
+u32 GetRenderState(Device device, u32 state);
+u32 GetSamplerState(Device device, u32 sampler, u32 state);
 
 // D3DDevice_SetClipPlane, D3DDevice_Set{Vertex,Pixel}ShaderConstant{B,I}.
 void SetClipPlane(Device device, u32 index, const u8* plane);
 void SetShaderConstantsB(Device device, u32 first_word, u32 start, const u8* data, u32 count);
 void SetShaderConstantsI(Device device, u32 first_word, u32 start, const u8* data, u32 count);
 
-// Installs the layer-1a handlers (hooks.cpp). Each takes its call from the
-// recompiled Direct3D, through renut::d3d::SetHandler.
-void RegisterStateHandlers();
+// Wires the Direct3D port's surface-clip sink and guest memory/fence callbacks.
+void InitPortCallbacks();
 
 }  // namespace renut::d3d::port

@@ -17,10 +17,6 @@ class Settings final : public rex::SettingOwner {
                "default: the game polls D3D_CBlocker_Check tens of millions of times a "
                "second while it waits for a fence, and counting every call cost a quarter "
                "of the process's cycles in one atomic increment");
-  REX_SETTING(bool, d3d_stats, false,
-              "Keep the per-call and per-draw counters of the native Direct3D report "
-               "(files/native-d3d.txt). Off by default: they are atomic increments on arrays "
-               "shared between threads, on every call and draw");
   REX_SETTING(rex::i32, plume_hiz, 2,
               "Hi-Z culling: 0 off, 1 only counts what could be dropped, 2 drops the draws whose bounding box "
                "lies wholly outside the view frustum, the scissor or an enabled user clip plane (docs/performance/HIZ.md)");

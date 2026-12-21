@@ -315,10 +315,8 @@ bool RunCommandBuffer(PPCContext& ctx, uint8_t* base) {
 
 bool NativeCommandBuffers() { return Enabled(); }
 
-void RegisterCommandBuffers() {
-  SetHandler(kD3DDevice_BeginCommandBuffer, BeginCommandBuffer);
-  SetHandler(kD3DDevice_EndCommandBuffer, EndCommandBuffer);
-  SetHandler(kD3DDevice_RunCommandBuffer, RunCommandBuffer);
-}
+bool Handle_D3DDevice_BeginCommandBuffer(PPCContext& ctx, uint8_t* base) { return BeginCommandBuffer(ctx, base); }
+bool Handle_D3DDevice_EndCommandBuffer(PPCContext& ctx, uint8_t* base) { return EndCommandBuffer(ctx, base); }
+bool Handle_D3DDevice_RunCommandBuffer(PPCContext& ctx, uint8_t* base) { return RunCommandBuffer(ctx, base); }
 
 }  // namespace renut::d3d::port

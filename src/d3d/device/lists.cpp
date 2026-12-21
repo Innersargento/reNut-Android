@@ -398,25 +398,23 @@ bool SwapNotify(PPCContext& ctx, uint8_t* base) {
 
 }  // namespace
 
-void RegisterCommandLists() {
-  SetHandler(kD3D_StartTilingLists, StartTilingLists);
-  SetHandler(kD3D_SwapNotify, SwapNotify);
-  SetHandler(kD3D_NotifyPresented, NotifyPresented);
-  SetHandler(kD3D_GetSubresourceLayout, GetSubresourceLayout);
-  SetHandler(kD3D_ResetDeviceRegisters, ResetDeviceRegisters);
-  SetHandler(kD3D_InitializeApiState, InitializeApiState);
-  SetHandler(kD3D_EmitSurfaceState, EmitSurfaceState);
-  SetHandler(kD3D_EmitRegisterWords, EmitNothing);
-  SetHandler(kD3D_EmitConstantVectors, EmitNothing);
-  SetHandler(kD3D_EmitClipPlanes, EmitNothing);
-  SetHandler(kD3D_EmitConstantBlocks, EmitNothing);
-  SetHandler(kD3D_FrontBufferFormatPacket, FrontBufferFormatPacket);
-  SetHandler(kD3D_ResetAllState, ResetAllState);
-  SetHandler(kD3D_SetupTileExtent, SetupTileExtent);
-  SetHandler(kD3D_ExportBegin, ExportBegin);
-  SetHandler(kD3D_ExportEnd, ExportEnd);
-  SetHandler(kD3D_MarkEdramBits, MarkEdramBits);
-  SetHandler(kD3D_EndTilingLists, EndTilingLists);
-}
+bool Handle_D3D_StartTilingLists(PPCContext& ctx, uint8_t* base) { return StartTilingLists(ctx, base); }
+bool Handle_D3D_SwapNotify(PPCContext& ctx, uint8_t* base) { return SwapNotify(ctx, base); }
+bool Handle_D3D_NotifyPresented(PPCContext& ctx, uint8_t* base) { return NotifyPresented(ctx, base); }
+bool Handle_D3D_GetSubresourceLayout(PPCContext& ctx, uint8_t* base) { return GetSubresourceLayout(ctx, base); }
+bool Handle_D3D_ResetDeviceRegisters(PPCContext& ctx, uint8_t* base) { return ResetDeviceRegisters(ctx, base); }
+bool Handle_D3D_InitializeApiState(PPCContext& ctx, uint8_t* base) { return InitializeApiState(ctx, base); }
+bool Handle_D3D_EmitSurfaceState(PPCContext& ctx, uint8_t* base) { return EmitSurfaceState(ctx, base); }
+bool Handle_D3D_EmitRegisterWords(PPCContext& ctx, uint8_t* base) { return EmitNothing(ctx, base); }
+bool Handle_D3D_EmitConstantVectors(PPCContext& ctx, uint8_t* base) { return EmitNothing(ctx, base); }
+bool Handle_D3D_EmitClipPlanes(PPCContext& ctx, uint8_t* base) { return EmitNothing(ctx, base); }
+bool Handle_D3D_EmitConstantBlocks(PPCContext& ctx, uint8_t* base) { return EmitNothing(ctx, base); }
+bool Handle_D3D_FrontBufferFormatPacket(PPCContext& ctx, uint8_t* base) { return FrontBufferFormatPacket(ctx, base); }
+bool Handle_D3D_ResetAllState(PPCContext& ctx, uint8_t* base) { return ResetAllState(ctx, base); }
+bool Handle_D3D_SetupTileExtent(PPCContext& ctx, uint8_t* base) { return SetupTileExtent(ctx, base); }
+bool Handle_D3D_ExportBegin(PPCContext& ctx, uint8_t* base) { return ExportBegin(ctx, base); }
+bool Handle_D3D_ExportEnd(PPCContext& ctx, uint8_t* base) { return ExportEnd(ctx, base); }
+bool Handle_D3D_MarkEdramBits(PPCContext& ctx, uint8_t* base) { return MarkEdramBits(ctx, base); }
+bool Handle_D3D_EndTilingLists(PPCContext& ctx, uint8_t* base) { return EndTilingLists(ctx, base); }
 
 }  // namespace renut::d3d::port

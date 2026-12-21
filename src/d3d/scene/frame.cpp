@@ -340,15 +340,13 @@ bool Clear(PPCContext& ctx, uint8_t* base) {
 
 }  // namespace
 
-void RegisterFrame() {
-  SetHandler(kD3DDevice_Clear, Clear);
-  SetHandler(kD3DDevice_ClearF, ClearF);
-  SetHandler(kD3DDevice_Present, Present);
-  SetHandler(kD3DDevice_SetScalerParameters, SetScalerParameters);
-  SetHandler(kD3DDevice_InsertCallback, InsertCallback);
-  SetHandler(kD3DDevice_DrawIndexedVerticesUP, DrawIndexedVerticesUP);
-  SetHandler(kD3DDevice_BeginExport, BeginExport);
-  SetHandler(kD3DDevice_EndExport, EndExport);
-}
+bool Handle_D3DDevice_Clear(PPCContext& ctx, uint8_t* base) { return Clear(ctx, base); }
+bool Handle_D3DDevice_ClearF(PPCContext& ctx, uint8_t* base) { return ClearF(ctx, base); }
+bool Handle_D3DDevice_Present(PPCContext& ctx, uint8_t* base) { return Present(ctx, base); }
+bool Handle_D3DDevice_SetScalerParameters(PPCContext& ctx, uint8_t* base) { return SetScalerParameters(ctx, base); }
+bool Handle_D3DDevice_InsertCallback(PPCContext& ctx, uint8_t* base) { return InsertCallback(ctx, base); }
+bool Handle_D3DDevice_DrawIndexedVerticesUP(PPCContext& ctx, uint8_t* base) { return DrawIndexedVerticesUP(ctx, base); }
+bool Handle_D3DDevice_BeginExport(PPCContext& ctx, uint8_t* base) { return BeginExport(ctx, base); }
+bool Handle_D3DDevice_EndExport(PPCContext& ctx, uint8_t* base) { return EndExport(ctx, base); }
 
 }  // namespace renut::d3d::port

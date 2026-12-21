@@ -56,9 +56,4 @@ void MirrorClearColorF(PPCContext& ctx, uint8_t* base) {
   }
 }
 
-void RegisterPlumeHandlers() {
-  // Layer 1a of the native Direct3D port: the state setters (d3d/device/).
-  port::RegisterStateHandlers();
-}
-
 }  // namespace renut::d3d

@@ -9,7 +9,4 @@
 
 namespace renut::d3d::port {
 
-void RegisterLeaves();
-void RegisterCommandLists();  // lists.cpp
-
 }  // namespace renut::d3d::port

@@ -142,12 +142,6 @@ void OnLeave(uint32_t function, uint32_t r3, PPCContext& ctx, uint8_t* base);
 // order (each holds what the game recorded up to a ring kick-off).
 void TakePublished(std::vector<std::shared_ptr<const List>>& out);
 
-// The executor's counters, written with the front end's to files/native-d3d.txt
-// every 300 frames.
-void NativeReport(uint64_t frame, uint64_t draws, uint64_t bad,
-                  const std::function<std::string()>& executor);
-// Where the report goes (the runtime's files directory).
-void SetFilesDirectory(std::string directory);
 // Native sync: VdSwap's frame (frontbuffer GPU address and size) as a record of
 // the swapping device's list; false when the swap goes through the ring. `frontbuffer` is the guest virtual
 // address (it becomes the GPU address the resolves are keyed by).

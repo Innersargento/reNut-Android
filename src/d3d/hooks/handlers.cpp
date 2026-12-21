@@ -110,6 +110,20 @@ bool SamplerState(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
+// D3DDevice_GetRenderState_*(device)
+template <u32 State>
+bool GetRenderStateHook(PPCContext& ctx, uint8_t* base) {
+  ctx.r3.u32 = GetRenderState(DeviceAt(base, ctx.r3.u32), State);
+  return true;
+}
+
+// D3DDevice_GetSamplerState_*(device, sampler)
+template <u32 State>
+bool GetSamplerStateHook(PPCContext& ctx, uint8_t* base) {
+  ctx.r3.u32 = GetSamplerState(DeviceAt(base, ctx.r3.u32), ctx.r4.u32, State);
+  return true;
+}
+
 // D3DDevice_SetClipPlane(device, index, const float* plane)
 bool ClipPlane(PPCContext& ctx, uint8_t* base) {
   const u32 plane = ctx.r5.u32;
@@ -776,239 +790,376 @@ bool MiscDrawVerticesUP(PPCContext& ctx, uint8_t* base) {
 
 namespace {
 
-void RegisterMisc() {
-  SetHandler(kD3DDevice_SetGammaRamp, StoreGamma);
-  SetHandler(kD3DDevice_SetPWLGamma, StoreGamma);
-  SetHandler(kD3DDevice_BlockUntilIdle, BlockUntilIdleCall);
-  SetHandler(kD3DDevice_AddRef, DeviceAddRef);
-  SetHandler(kD3DDevice_Release, DeviceRelease);
-  SetHandler(kD3DDevice_GetDeviceCaps, MiscGetDeviceCaps);
-  SetHandler(kD3DResource_GetDevice, MiscGetResourceDevice);
-  SetHandler(kD3DDevice_DrawVerticesUP, MiscDrawVerticesUP);
-}
+}  // namespace
 
-void RegisterShaders() {
-  SetHandler(kD3DVertexShader_Bind, ShaderBind);
-  SetHandler(kD3DDevice_SetVertexShader, ShaderSetVertex);
-  SetHandler(kD3DDevice_SetPixelShader, ShaderSetPixel);
-  SetHandler(kXGRegisterVertexShader, ShaderRegisterVertex);
-  SetHandler(kXGRegisterPixelShader, ShaderRegisterPixel);
-  SetHandler(kD3DDevice_CreateVertexShader, ShaderCreateVertex);
-  SetHandler(kD3DDevice_CreatePixelShader, ShaderCreatePixel);
-  SetHandler(kD3DDevice_CreateVertexDeclaration, ShaderCreateDeclaration);
-  SetHandler(kD3DDevice_SetVertexShaderConstantFN, ShaderConstantsVertexF);
-  SetHandler(kD3DDevice_SetPixelShaderConstantFN, ShaderConstantsPixelF);
-}
-
-
-
-void RegisterResources() {
+void InitPortCallbacks() {
+  SetSurfaceClipSink(RunSurfaceClip);
   GuestCalls calls;
   calls.alloc_physical = AllocPhysicalCall;
   calls.free_physical = FreePhysicalCall;
   calls.xmem_free = XMemFreeCall;
   calls.wait_fence = WaitFenceCall;
   SetGuestCalls(calls);
-  SetHandler(kD3DDevice_IsFencePending, IsFencePendingCall);
-  SetHandler(kD3D_CDevice_BlockOnFence, CDeviceBlockOnFenceCall);
-  SetHandler(kD3DDevice_BlockOnFence, BlockOnFenceCall);
-  SetHandler(kD3DDevice_CreateVertexBuffer, CreateVertexBufferCall);
-  SetHandler(kD3DDevice_CreateIndexBuffer, CreateIndexBufferCall);
-  SetHandler(kD3DDevice_CreateTexture, CreateTextureCall);
-  SetHandler(kD3DDevice_CreateSurface, CreateSurfaceCall);
-  SetHandler(kD3DVertexBuffer_Lock, LockVertexBufferCall);
-  SetHandler(kD3DIndexBuffer_Lock, LockIndexBufferCall);
-  SetHandler(kD3DArrayTexture_LockRect, LockArrayTextureCall);
-  SetHandler(kD3DLineTexture_LockRect, LockLineTextureCall);
-  SetHandler(kD3DSurface_LockRect, LockSurfaceCall);
-  SetHandler(kD3DVolume_LockBox, LockVolumeCall);
-  SetHandler(kD3DVertexBuffer_Unlock, UnlockVertexBufferCall);
-  SetHandler(kD3DSurface_UnlockRect, UnlockSurfaceCall);
-  SetHandler(kD3DArrayTexture_UnlockRect, UnlockArrayTextureCall);
-  SetHandler(kD3DConstantBuffer_Unlock, UnlockConstantBufferCall);
-  SetHandler(kD3D_DestroyResource, DestroyResourceCall);
-  SetHandler(kD3DSurface_GetDesc, SurfaceDescCall);
-  SetHandler(kD3DVolume_GetDesc, VolumeDescCall);
-  SetHandler(kD3DTexture_GetSurfaceLevel, SurfaceLevelCall);
-  SetHandler(kD3DCubeTexture_GetCubeMapSurface, CubeMapSurfaceCall);
-  SetHandler(kD3DVolumeTexture_GetVolumeLevel, VolumeLevelCall);
 }
 
+bool Handle_D3DDevice_SetGammaRamp(PPCContext& ctx, uint8_t* base) { return StoreGamma(ctx, base); }
+bool Handle_D3DDevice_SetPWLGamma(PPCContext& ctx, uint8_t* base) { return StoreGamma(ctx, base); }
+bool Handle_D3DDevice_BlockUntilIdle(PPCContext& ctx, uint8_t* base) { return BlockUntilIdleCall(ctx, base); }
+bool Handle_D3DDevice_AddRef(PPCContext& ctx, uint8_t* base) { return DeviceAddRef(ctx, base); }
+bool Handle_D3DDevice_Release(PPCContext& ctx, uint8_t* base) { return DeviceRelease(ctx, base); }
+bool Handle_D3DDevice_GetDeviceCaps(PPCContext& ctx, uint8_t* base) { return MiscGetDeviceCaps(ctx, base); }
+bool Handle_D3DResource_GetDevice(PPCContext& ctx, uint8_t* base) { return MiscGetResourceDevice(ctx, base); }
+bool Handle_D3DDevice_DrawVerticesUP(PPCContext& ctx, uint8_t* base) { return MiscDrawVerticesUP(ctx, base); }
+bool Handle_D3DVertexShader_Bind(PPCContext& ctx, uint8_t* base) { return ShaderBind(ctx, base); }
+bool Handle_D3DDevice_SetVertexShader(PPCContext& ctx, uint8_t* base) { return ShaderSetVertex(ctx, base); }
+bool Handle_D3DDevice_SetPixelShader(PPCContext& ctx, uint8_t* base) { return ShaderSetPixel(ctx, base); }
+bool Handle_XGRegisterVertexShader(PPCContext& ctx, uint8_t* base) { return ShaderRegisterVertex(ctx, base); }
+bool Handle_XGRegisterPixelShader(PPCContext& ctx, uint8_t* base) { return ShaderRegisterPixel(ctx, base); }
+bool Handle_D3DDevice_CreateVertexShader(PPCContext& ctx, uint8_t* base) { return ShaderCreateVertex(ctx, base); }
+bool Handle_D3DDevice_CreatePixelShader(PPCContext& ctx, uint8_t* base) { return ShaderCreatePixel(ctx, base); }
+bool Handle_D3DDevice_CreateVertexDeclaration(PPCContext& ctx, uint8_t* base) { return ShaderCreateDeclaration(ctx, base); }
+bool Handle_D3DDevice_SetVertexShaderConstantFN(PPCContext& ctx, uint8_t* base) { return ShaderConstantsVertexF(ctx, base); }
+bool Handle_D3DDevice_SetPixelShaderConstantFN(PPCContext& ctx, uint8_t* base) { return ShaderConstantsPixelF(ctx, base); }
+bool Handle_D3DDevice_IsFencePending(PPCContext& ctx, uint8_t* base) { return IsFencePendingCall(ctx, base); }
+bool Handle_D3D_CDevice_BlockOnFence(PPCContext& ctx, uint8_t* base) { return CDeviceBlockOnFenceCall(ctx, base); }
+bool Handle_D3DDevice_BlockOnFence(PPCContext& ctx, uint8_t* base) { return BlockOnFenceCall(ctx, base); }
+bool Handle_D3DDevice_CreateVertexBuffer(PPCContext& ctx, uint8_t* base) { return CreateVertexBufferCall(ctx, base); }
+bool Handle_D3DDevice_CreateIndexBuffer(PPCContext& ctx, uint8_t* base) { return CreateIndexBufferCall(ctx, base); }
+bool Handle_D3DDevice_CreateTexture(PPCContext& ctx, uint8_t* base) { return CreateTextureCall(ctx, base); }
+bool Handle_D3DDevice_CreateSurface(PPCContext& ctx, uint8_t* base) { return CreateSurfaceCall(ctx, base); }
+bool Handle_D3DVertexBuffer_Lock(PPCContext& ctx, uint8_t* base) { return LockVertexBufferCall(ctx, base); }
+bool Handle_D3DIndexBuffer_Lock(PPCContext& ctx, uint8_t* base) { return LockIndexBufferCall(ctx, base); }
+bool Handle_D3DArrayTexture_LockRect(PPCContext& ctx, uint8_t* base) { return LockArrayTextureCall(ctx, base); }
+bool Handle_D3DLineTexture_LockRect(PPCContext& ctx, uint8_t* base) { return LockLineTextureCall(ctx, base); }
+bool Handle_D3DSurface_LockRect(PPCContext& ctx, uint8_t* base) { return LockSurfaceCall(ctx, base); }
+bool Handle_D3DVolume_LockBox(PPCContext& ctx, uint8_t* base) { return LockVolumeCall(ctx, base); }
+bool Handle_D3DVertexBuffer_Unlock(PPCContext& ctx, uint8_t* base) { return UnlockVertexBufferCall(ctx, base); }
+bool Handle_D3DSurface_UnlockRect(PPCContext& ctx, uint8_t* base) { return UnlockSurfaceCall(ctx, base); }
+bool Handle_D3DArrayTexture_UnlockRect(PPCContext& ctx, uint8_t* base) { return UnlockArrayTextureCall(ctx, base); }
+bool Handle_D3DConstantBuffer_Unlock(PPCContext& ctx, uint8_t* base) { return UnlockConstantBufferCall(ctx, base); }
+bool Handle_D3D_DestroyResource(PPCContext& ctx, uint8_t* base) { return DestroyResourceCall(ctx, base); }
+bool Handle_D3DSurface_GetDesc(PPCContext& ctx, uint8_t* base) { return SurfaceDescCall(ctx, base); }
+bool Handle_D3DVolume_GetDesc(PPCContext& ctx, uint8_t* base) { return VolumeDescCall(ctx, base); }
+bool Handle_D3DTexture_GetSurfaceLevel(PPCContext& ctx, uint8_t* base) { return SurfaceLevelCall(ctx, base); }
+bool Handle_D3DCubeTexture_GetCubeMapSurface(PPCContext& ctx, uint8_t* base) { return CubeMapSurfaceCall(ctx, base); }
+bool Handle_D3DVolumeTexture_GetVolumeLevel(PPCContext& ctx, uint8_t* base) { return VolumeLevelCall(ctx, base); }
+bool Handle_D3DResource_AddRef(PPCContext& ctx, uint8_t* base) { return ResourceAddRef(ctx, base); }
+bool Handle_D3DResource_Release(PPCContext& ctx, uint8_t* base) { return ResourceRelease(ctx, base); }
+bool Handle_D3DResource_GetType(PPCContext& ctx, uint8_t* base) { return ResourceGetType(ctx, base); }
+bool Handle_D3DBaseTexture_GetLevelCount(PPCContext& ctx, uint8_t* base) { return TextureLevelCount(ctx, base); }
+bool Handle_D3DArrayTexture_GetArraySize(PPCContext& ctx, uint8_t* base) { return TextureArraySize(ctx, base); }
+bool Handle_D3DDevice_GetRenderTarget(PPCContext& ctx, uint8_t* base) { return RenderTargetGet(ctx, base); }
+bool Handle_D3DDevice_GetDepthStencilSurface(PPCContext& ctx, uint8_t* base) { return DepthStencilSurfaceGet(ctx, base); }
+bool Handle_D3DDevice_GetStreamSource(PPCContext& ctx, uint8_t* base) { return StreamSourceGet(ctx, base); }
+bool Handle_D3DDevice_GetViewport(PPCContext& ctx, uint8_t* base) { return ViewportGet(ctx, base); }
+bool Handle_D3DDevice_SetVertexFetchConstant(PPCContext& ctx, uint8_t* base) { return VertexFetchConstant(ctx, base); }
+bool Handle_D3DDevice_EndIndexedVertices(PPCContext& ctx, uint8_t* base) { return IndexedVerticesEnd(ctx, base); }
+bool Handle_D3DDevice_GetDisplayMode(PPCContext& ctx, uint8_t* base) { return DisplayModeGet(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_ZEnable(PPCContext& ctx, uint8_t* base) { return RenderState<10>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_ZFunc(PPCContext& ctx, uint8_t* base) { return RenderState<11>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_ZWriteEnable(PPCContext& ctx, uint8_t* base) { return RenderState<12>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_FillMode(PPCContext& ctx, uint8_t* base) { return RenderState<13>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_CullMode(PPCContext& ctx, uint8_t* base) { return RenderState<14>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_AlphaBlendEnable(PPCContext& ctx, uint8_t* base) { return RenderState<15>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_SeparateAlphaBlendEnable(PPCContext& ctx, uint8_t* base) { return RenderState<16>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_BlendFactor(PPCContext& ctx, uint8_t* base) { return RenderState<17>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_SrcBlend(PPCContext& ctx, uint8_t* base) { return RenderState<18>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_DestBlend(PPCContext& ctx, uint8_t* base) { return RenderState<19>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_BlendOp(PPCContext& ctx, uint8_t* base) { return RenderState<20>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_SrcBlendAlpha(PPCContext& ctx, uint8_t* base) { return RenderState<21>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_DestBlendAlpha(PPCContext& ctx, uint8_t* base) { return RenderState<22>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_BlendOpAlpha(PPCContext& ctx, uint8_t* base) { return RenderState<23>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_AlphaTestEnable(PPCContext& ctx, uint8_t* base) { return RenderState<24>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_AlphaRef(PPCContext& ctx, uint8_t* base) { return RenderState<25>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_AlphaFunc(PPCContext& ctx, uint8_t* base) { return RenderState<26>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_StencilEnable(PPCContext& ctx, uint8_t* base) { return RenderState<27>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_TwoSidedStencilMode(PPCContext& ctx, uint8_t* base) { return RenderState<28>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_StencilFail(PPCContext& ctx, uint8_t* base) { return RenderState<29>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_StencilZFail(PPCContext& ctx, uint8_t* base) { return RenderState<30>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_StencilPass(PPCContext& ctx, uint8_t* base) { return RenderState<31>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_StencilFunc(PPCContext& ctx, uint8_t* base) { return RenderState<32>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_StencilRef(PPCContext& ctx, uint8_t* base) { return RenderState<33>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_StencilMask(PPCContext& ctx, uint8_t* base) { return RenderState<34>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_StencilWriteMask(PPCContext& ctx, uint8_t* base) { return RenderState<35>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_CCWStencilFail(PPCContext& ctx, uint8_t* base) { return RenderState<36>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_CCWStencilZFail(PPCContext& ctx, uint8_t* base) { return RenderState<37>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_CCWStencilPass(PPCContext& ctx, uint8_t* base) { return RenderState<38>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_CCWStencilFunc(PPCContext& ctx, uint8_t* base) { return RenderState<39>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_CCWStencilRef(PPCContext& ctx, uint8_t* base) { return RenderState<40>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_CCWStencilMask(PPCContext& ctx, uint8_t* base) { return RenderState<41>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_CCWStencilWriteMask(PPCContext& ctx, uint8_t* base) { return RenderState<42>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_ClipPlaneEnable(PPCContext& ctx, uint8_t* base) { return RenderState<43>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_PointSize(PPCContext& ctx, uint8_t* base) { return RenderState<44>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_PointSizeMin(PPCContext& ctx, uint8_t* base) { return RenderState<45>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_PointSpriteEnable(PPCContext& ctx, uint8_t* base) { return RenderState<46>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_PointSizeMax(PPCContext& ctx, uint8_t* base) { return RenderState<47>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_MultiSampleAntiAlias(PPCContext& ctx, uint8_t* base) { return RenderState<48>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_MultiSampleMask(PPCContext& ctx, uint8_t* base) { return RenderState<49>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_ScissorTestEnable(PPCContext& ctx, uint8_t* base) { return RenderState<50>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_SlopeScaleDepthBias(PPCContext& ctx, uint8_t* base) { return RenderState<51>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_DepthBias(PPCContext& ctx, uint8_t* base) { return RenderState<52>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_ColorWriteEnable(PPCContext& ctx, uint8_t* base) { return RenderState<53>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_ColorWriteEnable1(PPCContext& ctx, uint8_t* base) { return RenderState<54>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_ColorWriteEnable2(PPCContext& ctx, uint8_t* base) { return RenderState<55>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_ColorWriteEnable3(PPCContext& ctx, uint8_t* base) { return RenderState<56>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_TessellationMode(PPCContext& ctx, uint8_t* base) { return RenderState<57>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_MinTessellationLevel(PPCContext& ctx, uint8_t* base) { return RenderState<58>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_MaxTessellationLevel(PPCContext& ctx, uint8_t* base) { return RenderState<59>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_Wrap0(PPCContext& ctx, uint8_t* base) { return RenderState<60>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_Wrap1(PPCContext& ctx, uint8_t* base) { return RenderState<61>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_Wrap2(PPCContext& ctx, uint8_t* base) { return RenderState<62>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_Wrap3(PPCContext& ctx, uint8_t* base) { return RenderState<63>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_Wrap4(PPCContext& ctx, uint8_t* base) { return RenderState<64>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_Wrap5(PPCContext& ctx, uint8_t* base) { return RenderState<65>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_Wrap6(PPCContext& ctx, uint8_t* base) { return RenderState<66>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_Wrap7(PPCContext& ctx, uint8_t* base) { return RenderState<67>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_Wrap8(PPCContext& ctx, uint8_t* base) { return RenderState<68>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_Wrap9(PPCContext& ctx, uint8_t* base) { return RenderState<69>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_Wrap10(PPCContext& ctx, uint8_t* base) { return RenderState<70>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_Wrap11(PPCContext& ctx, uint8_t* base) { return RenderState<71>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_Wrap12(PPCContext& ctx, uint8_t* base) { return RenderState<72>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_Wrap13(PPCContext& ctx, uint8_t* base) { return RenderState<73>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_Wrap14(PPCContext& ctx, uint8_t* base) { return RenderState<74>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_Wrap15(PPCContext& ctx, uint8_t* base) { return RenderState<75>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_ViewportEnable(PPCContext& ctx, uint8_t* base) { return RenderState<76>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_HighPrecisionBlendEnable(PPCContext& ctx, uint8_t* base) { return RenderState<77>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_HighPrecisionBlendEnable1(PPCContext& ctx, uint8_t* base) { return RenderState<78>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_HighPrecisionBlendEnable2(PPCContext& ctx, uint8_t* base) { return RenderState<79>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_HighPrecisionBlendEnable3(PPCContext& ctx, uint8_t* base) { return RenderState<80>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_HalfPixelOffset(PPCContext& ctx, uint8_t* base) { return RenderState<81>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_PrimitiveResetEnable(PPCContext& ctx, uint8_t* base) { return RenderState<82>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_PrimitiveResetIndex(PPCContext& ctx, uint8_t* base) { return RenderState<83>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_AlphaToMaskEnable(PPCContext& ctx, uint8_t* base) { return RenderState<84>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_AlphaToMaskOffsets(PPCContext& ctx, uint8_t* base) { return RenderState<85>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_GuardBand_X(PPCContext& ctx, uint8_t* base) { return RenderState<86>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_GuardBand_Y(PPCContext& ctx, uint8_t* base) { return RenderState<87>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_DiscardBand_X(PPCContext& ctx, uint8_t* base) { return RenderState<88>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_DiscardBand_Y(PPCContext& ctx, uint8_t* base) { return RenderState<89>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_HiStencilEnable(PPCContext& ctx, uint8_t* base) { return RenderState<90>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_HiStencilWriteEnable(PPCContext& ctx, uint8_t* base) { return RenderState<91>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_HiStencilFunc(PPCContext& ctx, uint8_t* base) { return RenderState<92>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_HiStencilRef(PPCContext& ctx, uint8_t* base) { return RenderState<93>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_PresentInterval(PPCContext& ctx, uint8_t* base) { return RenderState<94>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_PresentImmediateThreshold(PPCContext& ctx, uint8_t* base) { return RenderState<95>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_HiZEnable(PPCContext& ctx, uint8_t* base) { return RenderState<96>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_HiZWriteEnable(PPCContext& ctx, uint8_t* base) { return RenderState<97>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_LastPixel(PPCContext& ctx, uint8_t* base) { return RenderState<98>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_LineWidth(PPCContext& ctx, uint8_t* base) { return RenderState<99>(ctx, base); }
+bool Handle_D3DDevice_SetRenderState_Buffer2Frames(PPCContext& ctx, uint8_t* base) { return RenderState<100>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_AddressU(PPCContext& ctx, uint8_t* base) { return SamplerState<0>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_AddressV(PPCContext& ctx, uint8_t* base) { return SamplerState<1>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_AddressW(PPCContext& ctx, uint8_t* base) { return SamplerState<2>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_BorderColor(PPCContext& ctx, uint8_t* base) { return SamplerState<3>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_MagFilter(PPCContext& ctx, uint8_t* base) { return SamplerState<4>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_MinFilter(PPCContext& ctx, uint8_t* base) { return SamplerState<5>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_MipFilter(PPCContext& ctx, uint8_t* base) { return SamplerState<6>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_MipMapLodBias(PPCContext& ctx, uint8_t* base) { return SamplerState<7>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_MaxMipLevel(PPCContext& ctx, uint8_t* base) { return SamplerState<8>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_MaxAnisotropy(PPCContext& ctx, uint8_t* base) { return SamplerState<9>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_MagFilterZ(PPCContext& ctx, uint8_t* base) { return SamplerState<10>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_MinFilterZ(PPCContext& ctx, uint8_t* base) { return SamplerState<11>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_SeparateZFilterEnable(PPCContext& ctx, uint8_t* base) { return SamplerState<12>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_MinMipLevel(PPCContext& ctx, uint8_t* base) { return SamplerState<13>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_TrilinearThreshold(PPCContext& ctx, uint8_t* base) { return SamplerState<14>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_AnisotropyBias(PPCContext& ctx, uint8_t* base) { return SamplerState<15>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_HGradientExpBias(PPCContext& ctx, uint8_t* base) { return SamplerState<16>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_VGradientExpBias(PPCContext& ctx, uint8_t* base) { return SamplerState<17>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_WhiteBorderColorW(PPCContext& ctx, uint8_t* base) { return SamplerState<18>(ctx, base); }
+bool Handle_D3DDevice_SetSamplerState_PointBorderEnable(PPCContext& ctx, uint8_t* base) { return SamplerState<19>(ctx, base); }
+bool Handle_D3DDevice_SetClipPlane(PPCContext& ctx, uint8_t* base) { return ClipPlane(ctx, base); }
+bool Handle_D3DDevice_SetVertexShaderConstantB(PPCContext& ctx, uint8_t* base) { return ShaderConstants<0x2780, false>(ctx, base); }
+bool Handle_D3DDevice_SetPixelShaderConstantB(PPCContext& ctx, uint8_t* base) { return ShaderConstants<0x2790, false>(ctx, base); }
+bool Handle_D3DDevice_SetVertexShaderConstantI(PPCContext& ctx, uint8_t* base) { return ShaderConstants<0x27A0, true>(ctx, base); }
+bool Handle_D3DDevice_SetPixelShaderConstantI(PPCContext& ctx, uint8_t* base) { return ShaderConstants<0x27E0, true>(ctx, base); }
+bool Handle_D3DDevice_SetTexture(PPCContext& ctx, uint8_t* base) { return Texture(ctx, base); }
+bool Handle_D3DDevice_SetTexture_Inline(PPCContext& ctx, uint8_t* base) { return Texture(ctx, base); }
+bool Handle_D3DDevice_SetStreamSource(PPCContext& ctx, uint8_t* base) { return StreamSource(ctx, base); }
+bool Handle_D3DDevice_SetIndices(PPCContext& ctx, uint8_t* base) { return Indices(ctx, base); }
+bool Handle_D3DDevice_SetVertexDeclaration(PPCContext& ctx, uint8_t* base) { return VertexDeclaration(ctx, base); }
+bool Handle_D3DDevice_SetViewport(PPCContext& ctx, uint8_t* base) { return Viewport(ctx, base); }
+bool Handle_D3D_SetViewport(PPCContext& ctx, uint8_t* base) { return ViewportFloats(ctx, base); }
+bool Handle_D3DDevice_SetScissorRect(PPCContext& ctx, uint8_t* base) { return ScissorRect(ctx, base); }
+bool Handle_D3DDevice_SetRenderTarget(PPCContext& ctx, uint8_t* base) { return RenderTarget(ctx, base); }
+bool Handle_D3DDevice_SetDepthStencilSurface(PPCContext& ctx, uint8_t* base) { return DepthStencilSurface(ctx, base); }
+bool Handle_D3DDevice_SetPredication(PPCContext& ctx, uint8_t* base) { return Predication(ctx, base); }
+bool Handle_D3DDevice_SetCommandBufferPredication(PPCContext& ctx, uint8_t* base) { return CommandBufferPredication(ctx, base); }
+bool Handle_D3DDevice_SetShaderGPRAllocation(PPCContext& ctx, uint8_t* base) { return ShaderGPRAllocation(ctx, base); }
+bool Handle_D3DDevice_SetScreenExtentQueryMode(PPCContext& ctx, uint8_t* base) { return ScreenExtentQueryMode(ctx, base); }
+bool Handle_D3DDevice_FlushHiZStencil(PPCContext& ctx, uint8_t* base) { return InvalidateConstantsCall(ctx, base); }
+bool Handle_D3DDevice_UnsetAll(PPCContext& ctx, uint8_t* base) { return UnsetAllCall(ctx, base); }
 
-void RegisterLayer1c() {
-  SetHandler(kD3DResource_AddRef, ResourceAddRef);
-  SetHandler(kD3DResource_Release, ResourceRelease);
-  SetHandler(kD3DResource_GetType, ResourceGetType);
-  SetHandler(kD3DBaseTexture_GetLevelCount, TextureLevelCount);
-  SetHandler(kD3DArrayTexture_GetArraySize, TextureArraySize);
-  SetHandler(kD3DDevice_GetRenderTarget, RenderTargetGet);
-  SetHandler(kD3DDevice_GetDepthStencilSurface, DepthStencilSurfaceGet);
-  SetHandler(kD3DDevice_GetStreamSource, StreamSourceGet);
-  SetHandler(kD3DDevice_GetViewport, ViewportGet);
-  SetHandler(kD3DDevice_SetVertexFetchConstant, VertexFetchConstant);
-  SetHandler(kD3DDevice_EndIndexedVertices, IndexedVerticesEnd);
-  SetHandler(kD3DDevice_GetDisplayMode, DisplayModeGet);
+bool Handle_D3DDevice_GetRenderState_ZEnable(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<10>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_ZFunc(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<11>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_ZWriteEnable(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<12>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_FillMode(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<13>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_CullMode(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<14>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_AlphaBlendEnable(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<15>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_SeparateAlphaBlendEnable(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<16>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_BlendFactor(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<17>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_SrcBlend(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<18>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_DestBlend(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<19>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_BlendOp(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<20>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_SrcBlendAlpha(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<21>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_DestBlendAlpha(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<22>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_BlendOpAlpha(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<23>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_AlphaTestEnable(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<24>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_AlphaRef(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<25>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_AlphaFunc(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<26>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_StencilEnable(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<27>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_TwoSidedStencilMode(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<28>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_StencilFail(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<29>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_StencilZFail(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<30>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_StencilPass(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<31>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_StencilFunc(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<32>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_StencilRef(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<33>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_StencilMask(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<34>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_StencilWriteMask(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<35>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_CCWStencilFail(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<36>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_CCWStencilZFail(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<37>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_CCWStencilPass(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<38>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_CCWStencilFunc(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<39>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_CCWStencilRef(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<40>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_CCWStencilMask(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<41>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_CCWStencilWriteMask(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<42>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_ClipPlaneEnable(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<43>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_PointSize(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<44>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_PointSizeMin(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<45>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_PointSpriteEnable(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<46>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_PointSizeMax(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<47>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_MultiSampleAntiAlias(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<48>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_MultiSampleMask(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<49>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_ScissorTestEnable(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<50>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_SlopeScaleDepthBias(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<51>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_DepthBias(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<52>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_ColorWriteEnable(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<53>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_ColorWriteEnable1(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<54>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_ColorWriteEnable2(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<55>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_ColorWriteEnable3(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<56>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_TessellationMode(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<57>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_MinTessellationLevel(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<58>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_MaxTessellationLevel(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<59>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_Wrap0(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<60>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_Wrap1(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<61>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_Wrap2(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<62>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_Wrap3(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<63>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_Wrap4(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<64>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_Wrap5(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<65>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_Wrap6(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<66>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_Wrap7(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<67>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_Wrap8(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<68>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_Wrap9(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<69>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_Wrap10(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<70>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_Wrap11(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<71>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_Wrap12(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<72>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_Wrap13(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<73>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_Wrap14(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<74>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_Wrap15(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<75>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_ViewportEnable(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<76>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_HighPrecisionBlendEnable(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<77>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_HighPrecisionBlendEnable1(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<78>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_HighPrecisionBlendEnable2(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<79>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_HighPrecisionBlendEnable3(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<80>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_HalfPixelOffset(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<81>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_PrimitiveResetEnable(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<82>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_PrimitiveResetIndex(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<83>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_AlphaToMaskEnable(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<84>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_AlphaToMaskOffsets(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<85>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_GuardBand_X(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<86>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_GuardBand_Y(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<87>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_DiscardBand_X(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<88>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_DiscardBand_Y(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<89>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_HiStencilEnable(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<90>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_HiStencilWriteEnable(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<91>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_HiStencilFunc(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<92>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_HiStencilRef(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<93>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_PresentInterval(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<94>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_PresentImmediateThreshold(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<95>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_HiZEnable(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<96>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_HiZWriteEnable(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<97>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_LastPixel(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<98>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_LineWidth(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<99>(ctx, base); }
+bool Handle_D3DDevice_GetRenderState_Buffer2Frames(PPCContext& ctx, uint8_t* base) { return GetRenderStateHook<100>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_AddressU(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<0>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_AddressV(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<1>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_AddressW(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<2>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_BorderColor(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<3>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_MagFilter(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<4>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_MinFilter(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<5>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_MipFilter(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<6>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_MipMapLodBias(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<7>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_MaxMipLevel(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<8>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_MaxAnisotropy(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<9>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_MagFilterZ(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<10>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_MinFilterZ(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<11>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_SeparateZFilterEnable(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<12>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_MinMipLevel(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<13>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_TrilinearThreshold(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<14>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_AnisotropyBias(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<15>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_HGradientExpBias(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<16>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_VGradientExpBias(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<17>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_WhiteBorderColorW(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<18>(ctx, base); }
+bool Handle_D3DDevice_GetSamplerState_PointBorderEnable(PPCContext& ctx, uint8_t* base) { return GetSamplerStateHook<19>(ctx, base); }
+
+bool Handle_D3D_UnlockResource(PPCContext& ctx, uint8_t* base) {
+  CallScope scope(ctx, base);
+  UnlockResource(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32);
+  return true;
 }
-
-void RegisterLayer1a() {
-  // Render states, by their index in N&B's table (off_82E506F0).
-  SetHandler(kD3DDevice_SetRenderState_ZEnable, RenderState<10>);
-  SetHandler(kD3DDevice_SetRenderState_ZFunc, RenderState<11>);
-  SetHandler(kD3DDevice_SetRenderState_ZWriteEnable, RenderState<12>);
-  SetHandler(kD3DDevice_SetRenderState_FillMode, RenderState<13>);
-  SetHandler(kD3DDevice_SetRenderState_CullMode, RenderState<14>);
-  SetHandler(kD3DDevice_SetRenderState_AlphaBlendEnable, RenderState<15>);
-  SetHandler(kD3DDevice_SetRenderState_SeparateAlphaBlendEnable, RenderState<16>);
-  SetHandler(kD3DDevice_SetRenderState_BlendFactor, RenderState<17>);
-  SetHandler(kD3DDevice_SetRenderState_SrcBlend, RenderState<18>);
-  SetHandler(kD3DDevice_SetRenderState_DestBlend, RenderState<19>);
-  SetHandler(kD3DDevice_SetRenderState_BlendOp, RenderState<20>);
-  SetHandler(kD3DDevice_SetRenderState_SrcBlendAlpha, RenderState<21>);
-  SetHandler(kD3DDevice_SetRenderState_DestBlendAlpha, RenderState<22>);
-  SetHandler(kD3DDevice_SetRenderState_BlendOpAlpha, RenderState<23>);
-  SetHandler(kD3DDevice_SetRenderState_AlphaTestEnable, RenderState<24>);
-  SetHandler(kD3DDevice_SetRenderState_AlphaRef, RenderState<25>);
-  SetHandler(kD3DDevice_SetRenderState_AlphaFunc, RenderState<26>);
-  SetHandler(kD3DDevice_SetRenderState_StencilEnable, RenderState<27>);
-  SetHandler(kD3DDevice_SetRenderState_TwoSidedStencilMode, RenderState<28>);
-  SetHandler(kD3DDevice_SetRenderState_StencilFail, RenderState<29>);
-  SetHandler(kD3DDevice_SetRenderState_StencilZFail, RenderState<30>);
-  SetHandler(kD3DDevice_SetRenderState_StencilPass, RenderState<31>);
-  SetHandler(kD3DDevice_SetRenderState_StencilFunc, RenderState<32>);
-  SetHandler(kD3DDevice_SetRenderState_StencilRef, RenderState<33>);
-  SetHandler(kD3DDevice_SetRenderState_StencilMask, RenderState<34>);
-  SetHandler(kD3DDevice_SetRenderState_StencilWriteMask, RenderState<35>);
-  SetHandler(kD3DDevice_SetRenderState_CCWStencilFail, RenderState<36>);
-  SetHandler(kD3DDevice_SetRenderState_CCWStencilZFail, RenderState<37>);
-  SetHandler(kD3DDevice_SetRenderState_CCWStencilPass, RenderState<38>);
-  SetHandler(kD3DDevice_SetRenderState_CCWStencilFunc, RenderState<39>);
-  SetHandler(kD3DDevice_SetRenderState_CCWStencilRef, RenderState<40>);
-  SetHandler(kD3DDevice_SetRenderState_CCWStencilMask, RenderState<41>);
-  SetHandler(kD3DDevice_SetRenderState_CCWStencilWriteMask, RenderState<42>);
-  SetHandler(kD3DDevice_SetRenderState_ClipPlaneEnable, RenderState<43>);
-  SetHandler(kD3DDevice_SetRenderState_PointSize, RenderState<44>);
-  SetHandler(kD3DDevice_SetRenderState_PointSizeMin, RenderState<45>);
-  SetHandler(kD3DDevice_SetRenderState_PointSpriteEnable, RenderState<46>);
-  SetHandler(kD3DDevice_SetRenderState_PointSizeMax, RenderState<47>);
-  SetHandler(kD3DDevice_SetRenderState_MultiSampleAntiAlias, RenderState<48>);
-  SetHandler(kD3DDevice_SetRenderState_MultiSampleMask, RenderState<49>);
-  SetHandler(kD3DDevice_SetRenderState_ScissorTestEnable, RenderState<50>);
-  SetHandler(kD3DDevice_SetRenderState_SlopeScaleDepthBias, RenderState<51>);
-  SetHandler(kD3DDevice_SetRenderState_DepthBias, RenderState<52>);
-  SetHandler(kD3DDevice_SetRenderState_ColorWriteEnable, RenderState<53>);
-  SetHandler(kD3DDevice_SetRenderState_ColorWriteEnable1, RenderState<54>);
-  SetHandler(kD3DDevice_SetRenderState_ColorWriteEnable2, RenderState<55>);
-  SetHandler(kD3DDevice_SetRenderState_ColorWriteEnable3, RenderState<56>);
-  SetHandler(kD3DDevice_SetRenderState_TessellationMode, RenderState<57>);
-  SetHandler(kD3DDevice_SetRenderState_MinTessellationLevel, RenderState<58>);
-  SetHandler(kD3DDevice_SetRenderState_MaxTessellationLevel, RenderState<59>);
-  SetHandler(kD3DDevice_SetRenderState_Wrap0, RenderState<60>);
-  SetHandler(kD3DDevice_SetRenderState_Wrap1, RenderState<61>);
-  SetHandler(kD3DDevice_SetRenderState_Wrap2, RenderState<62>);
-  SetHandler(kD3DDevice_SetRenderState_Wrap3, RenderState<63>);
-  SetHandler(kD3DDevice_SetRenderState_Wrap4, RenderState<64>);
-  SetHandler(kD3DDevice_SetRenderState_Wrap5, RenderState<65>);
-  SetHandler(kD3DDevice_SetRenderState_Wrap6, RenderState<66>);
-  SetHandler(kD3DDevice_SetRenderState_Wrap7, RenderState<67>);
-  SetHandler(kD3DDevice_SetRenderState_Wrap8, RenderState<68>);
-  SetHandler(kD3DDevice_SetRenderState_Wrap9, RenderState<69>);
-  SetHandler(kD3DDevice_SetRenderState_Wrap10, RenderState<70>);
-  SetHandler(kD3DDevice_SetRenderState_Wrap11, RenderState<71>);
-  SetHandler(kD3DDevice_SetRenderState_Wrap12, RenderState<72>);
-  SetHandler(kD3DDevice_SetRenderState_Wrap13, RenderState<73>);
-  SetHandler(kD3DDevice_SetRenderState_Wrap14, RenderState<74>);
-  SetHandler(kD3DDevice_SetRenderState_Wrap15, RenderState<75>);
-  SetHandler(kD3DDevice_SetRenderState_ViewportEnable, RenderState<76>);
-  SetHandler(kD3DDevice_SetRenderState_HighPrecisionBlendEnable, RenderState<77>);
-  SetHandler(kD3DDevice_SetRenderState_HighPrecisionBlendEnable1, RenderState<78>);
-  SetHandler(kD3DDevice_SetRenderState_HighPrecisionBlendEnable2, RenderState<79>);
-  SetHandler(kD3DDevice_SetRenderState_HighPrecisionBlendEnable3, RenderState<80>);
-  SetHandler(kD3DDevice_SetRenderState_HalfPixelOffset, RenderState<81>);
-  SetHandler(kD3DDevice_SetRenderState_PrimitiveResetEnable, RenderState<82>);
-  SetHandler(kD3DDevice_SetRenderState_PrimitiveResetIndex, RenderState<83>);
-  SetHandler(kD3DDevice_SetRenderState_AlphaToMaskEnable, RenderState<84>);
-  SetHandler(kD3DDevice_SetRenderState_AlphaToMaskOffsets, RenderState<85>);
-  SetHandler(kD3DDevice_SetRenderState_GuardBand_X, RenderState<86>);
-  SetHandler(kD3DDevice_SetRenderState_GuardBand_Y, RenderState<87>);
-  SetHandler(kD3DDevice_SetRenderState_DiscardBand_X, RenderState<88>);
-  SetHandler(kD3DDevice_SetRenderState_DiscardBand_Y, RenderState<89>);
-  SetHandler(kD3DDevice_SetRenderState_HiStencilEnable, RenderState<90>);
-  SetHandler(kD3DDevice_SetRenderState_HiStencilWriteEnable, RenderState<91>);
-  SetHandler(kD3DDevice_SetRenderState_HiStencilFunc, RenderState<92>);
-  SetHandler(kD3DDevice_SetRenderState_HiStencilRef, RenderState<93>);
-  SetHandler(kD3DDevice_SetRenderState_PresentInterval, RenderState<94>);
-  SetHandler(kD3DDevice_SetRenderState_PresentImmediateThreshold, RenderState<95>);
-  SetHandler(kD3DDevice_SetRenderState_HiZEnable, RenderState<96>);
-  SetHandler(kD3DDevice_SetRenderState_HiZWriteEnable, RenderState<97>);
-  SetHandler(kD3DDevice_SetRenderState_LastPixel, RenderState<98>);
-  SetHandler(kD3DDevice_SetRenderState_LineWidth, RenderState<99>);
-  SetHandler(kD3DDevice_SetRenderState_Buffer2Frames, RenderState<100>);
-
-  // Sampler states, by their index in N&B's table (off_82E50BD0).
-  SetHandler(kD3DDevice_SetSamplerState_AddressU, SamplerState<0>);
-  SetHandler(kD3DDevice_SetSamplerState_AddressV, SamplerState<1>);
-  SetHandler(kD3DDevice_SetSamplerState_AddressW, SamplerState<2>);
-  SetHandler(kD3DDevice_SetSamplerState_BorderColor, SamplerState<3>);
-  SetHandler(kD3DDevice_SetSamplerState_MagFilter, SamplerState<4>);
-  SetHandler(kD3DDevice_SetSamplerState_MinFilter, SamplerState<5>);
-  SetHandler(kD3DDevice_SetSamplerState_MipFilter, SamplerState<6>);
-  SetHandler(kD3DDevice_SetSamplerState_MipMapLodBias, SamplerState<7>);
-  SetHandler(kD3DDevice_SetSamplerState_MaxMipLevel, SamplerState<8>);
-  SetHandler(kD3DDevice_SetSamplerState_MaxAnisotropy, SamplerState<9>);
-  SetHandler(kD3DDevice_SetSamplerState_MagFilterZ, SamplerState<10>);
-  SetHandler(kD3DDevice_SetSamplerState_MinFilterZ, SamplerState<11>);
-  SetHandler(kD3DDevice_SetSamplerState_SeparateZFilterEnable, SamplerState<12>);
-  SetHandler(kD3DDevice_SetSamplerState_MinMipLevel, SamplerState<13>);
-  SetHandler(kD3DDevice_SetSamplerState_TrilinearThreshold, SamplerState<14>);
-  SetHandler(kD3DDevice_SetSamplerState_AnisotropyBias, SamplerState<15>);
-  SetHandler(kD3DDevice_SetSamplerState_HGradientExpBias, SamplerState<16>);
-  SetHandler(kD3DDevice_SetSamplerState_VGradientExpBias, SamplerState<17>);
-  SetHandler(kD3DDevice_SetSamplerState_WhiteBorderColorW, SamplerState<18>);
-  SetHandler(kD3DDevice_SetSamplerState_PointBorderEnable, SamplerState<19>);
-
-  SetHandler(kD3DDevice_SetClipPlane, ClipPlane);
-  SetHandler(kD3DDevice_SetVertexShaderConstantB, ShaderConstants<0x2780, false>);
-  SetHandler(kD3DDevice_SetPixelShaderConstantB, ShaderConstants<0x2790, false>);
-  SetHandler(kD3DDevice_SetVertexShaderConstantI, ShaderConstants<0x27A0, true>);
-  SetHandler(kD3DDevice_SetPixelShaderConstantI, ShaderConstants<0x27E0, true>);
+bool Handle_D3D_Get2DSurfaceDesc(PPCContext& ctx, uint8_t* base) {
+  CallScope scope(ctx, base);
+  Get2DSurfaceDesc(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32);
+  return true;
 }
-
-void RegisterLayer1b() {
-  SetHandler(kD3DDevice_SetTexture, Texture);
-  SetHandler(kD3DDevice_SetTexture_Inline, Texture);
-  SetHandler(kD3DDevice_SetStreamSource, StreamSource);
-  SetHandler(kD3DDevice_SetIndices, Indices);
-  SetHandler(kD3DDevice_SetVertexDeclaration, VertexDeclaration);
-  SetHandler(kD3DDevice_SetViewport, Viewport);
-  SetHandler(kD3D_SetViewport, ViewportFloats);
-  SetHandler(kD3DDevice_SetScissorRect, ScissorRect);
-  SetHandler(kD3DDevice_SetRenderTarget, RenderTarget);
-  SetHandler(kD3DDevice_SetDepthStencilSurface, DepthStencilSurface);
-  SetHandler(kD3DDevice_SetPredication, Predication);
-  SetHandler(kD3DDevice_SetCommandBufferPredication, CommandBufferPredication);
-  SetHandler(kD3DDevice_SetShaderGPRAllocation, ShaderGPRAllocation);
-  SetHandler(kD3DDevice_SetScreenExtentQueryMode, ScreenExtentQueryMode);
-  SetHandler(kD3DDevice_FlushHiZStencil, InvalidateConstantsCall);
-  SetHandler(kD3DDevice_UnsetAll, UnsetAllCall);
+bool Handle_D3D_Get3DSurfaceDesc(PPCContext& ctx, uint8_t* base) {
+  CallScope scope(ctx, base);
+  Get3DSurfaceDesc(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32);
+  return true;
 }
-
-}  // namespace
-
-void RegisterStateHandlers() {
-  SetSurfaceClipSink(RunSurfaceClip);
-  RegisterLayer1a();
-  RegisterLayer1b();
-  RegisterLayer1c();
-  RegisterResources();
-  RegisterShaders();
-  RegisterMisc();
-  RegisterFrame();
-  RegisterSwap();
-  RegisterStartup();
-  RegisterTiling();
-  RegisterCommandBuffers();
-  RegisterEdram();
-  RegisterLeaves();
+bool Handle_D3D_BlockSizeOfGpuFormat(PPCContext& ctx, uint8_t* base) {
+  CallScope scope(ctx, base);
+  BlockSizeOfGpuFormat(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32);
+  return true;
+}
+bool Handle_D3D_GetMaxMipLevels(PPCContext& ctx, uint8_t* base) {
+  CallScope scope(ctx, base);
+  ctx.r3.u32 = MaxMipLevels(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32);
+  return true;
+}
+bool Handle_D3D_GetTextureDimensions(PPCContext& ctx, uint8_t* base) {
+  CallScope scope(ctx, base);
+  GetTextureDimensions(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32);
+  return true;
+}
+bool Handle_D3D_AlignTextureDimensions(PPCContext& ctx, uint8_t* base) {
+  CallScope scope(ctx, base);
+  ctx.r3.u32 = AlignTextureDimensionsVa(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32,
+                                        ctx.r7.u32, ctx.r8.u32, ctx.r9.u32 != 0);
+  return true;
+}
+bool Handle_D3D_GetMipTailLevelOffsetCoords(PPCContext& ctx, uint8_t* base) {
+  CallScope scope(ctx, base);
+  auto stack_u32 = [&](u32 off) { return LoadBE32(renut::GuestPtr(base, ctx.r1.u32 + off)); };
+  ctx.r3.u32 = MipTailOffsetVa(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32,
+                               ctx.r8.u32, ctx.r9.u32, ctx.r10.u32, stack_u32(84), stack_u32(92));
+  return true;
+}
+bool Handle_D3D_FindTextureSize(PPCContext& ctx, uint8_t* base) {
+  CallScope scope(ctx, base);
+  auto stack_u32 = [&](u32 off) { return LoadBE32(renut::GuestPtr(base, ctx.r1.u32 + off)); };
+  // Stack slot +92 is unused in this XDK build (verified in renut_android_recomp.66.cpp).
+  ctx.r3.u32 = FindTextureSizeVa(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32,
+                                 ctx.r8.u32, ctx.r9.u32 != 0, ctx.r10.u32 != 0,
+                                 stack_u32(84), stack_u32(100),
+                                 stack_u32(108), stack_u32(116), stack_u32(124));
+  return true;
+}
+bool Handle_D3D_SetTextureHeader(PPCContext& ctx, uint8_t* base) {
+  CallScope scope(ctx, base);
+  auto stack_u32 = [&](u32 off) { return LoadBE32(renut::GuestPtr(base, ctx.r1.u32 + off)); };
+  SetTextureHeaderVa(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32,
+                     ctx.r9.u32, ctx.r10.u32, stack_u32(84), stack_u32(92), stack_u32(100),
+                     stack_u32(108), stack_u32(116), stack_u32(124));
+  return true;
 }
 
 }  // namespace renut::d3d::port

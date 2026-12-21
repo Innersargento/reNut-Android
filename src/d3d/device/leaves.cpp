@@ -58,9 +58,6 @@ bool FitScalerParameters(PPCContext& ctx, uint8_t* base) {
 
 }  // namespace
 
-void RegisterLeaves() {
-  SetHandler(kD3D_FitScalerParameters, FitScalerParameters);
-  RegisterCommandLists();
-}
+bool Handle_D3D_FitScalerParameters(PPCContext& ctx, uint8_t* base) { return FitScalerParameters(ctx, base); }
 
 }  // namespace renut::d3d::port

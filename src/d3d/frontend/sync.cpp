@@ -314,7 +314,6 @@ bool SetFence(PPCContext& ctx, uint8_t* base) {
     list.words.push_back(Phys(block));
     list.words.push_back(position);
     list.words.push_back(fence);
-    Bump(g_counts.fences);
   }
   // A device with immediate fences (and no memory export in progress, +21532) completes its own.
   if (!U32(base, dev + 21532) && (*GuestPtr(base, dev + 10941) & 2)) {
@@ -339,13 +338,9 @@ bool KickOff(PPCContext& ctx, uint8_t* base) {
 
 bool AddCallsToPrimaryBuffer(PPCContext& ctx, uint8_t*) {
   std::lock_guard lock(g_front.mutex);
-  if (g_front.main_device && ctx.r3.u32 != g_front.main_device) Bump(g_foreign_doorbells);
-  Bump(g_counts.doorbells);
-  if (g_front.sync_recording) Bump(g_counts.native_doorbells);
   const bool carried = g_front.sync_recording;
   Publish();
   const bool skip = carried && ctx.r3.u32 == g_front.main_device;
-  if (skip) Bump(g_counts.doorbells_skipped);
   return skip;
 }
 
@@ -359,7 +354,6 @@ bool InsertCallback(PPCContext& ctx, uint8_t* base) {
   if (!g_front.sync_recording) return false;
   ctx.r3.u64 = ring;
   List& list = Current(dev);
-  Bump(g_counts.callbacks);
   // Flag 2 is the callback, 4 the reset of its address, both when neither is set; the reset and the
   // waits are the scratch registers' business, which nothing here reads.
   const uint32_t kind = (flags & 6) ? (flags & 6) : 6;
@@ -370,7 +364,6 @@ bool InsertCallback(PPCContext& ctx, uint8_t* base) {
     list.words.push_back(function);
     list.words.push_back(context);
     list.words.push_back(mask);
-    Bump(g_counts.effect_records);
   }
   return true;
 }
@@ -540,7 +533,6 @@ void CheckWait(PPCContext& ctx, uint8_t* base) {
     return;
   }
   wait->fired = true;
-  Bump(g_counts.stuck_waits);
   const uint32_t issued = U32(base, dev + 10908) - 2;
   const uint32_t position = (U32(base, dev + 13244) & 3) | U32(base, dev + 13240);
   REXLOG_CAT_WARN(rex::log::renut, "Renut: native sync: a wait (kind {}) stood still 1.5 s with every list run: fence {:X} of {:X}, "

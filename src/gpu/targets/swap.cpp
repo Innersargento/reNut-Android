@@ -16,8 +16,6 @@ void Swap::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbuffer_width,
   // ring's swap; a present the lists hold has run what came before it).
   if (!backend.lists.native_presenting_) backend.lists.RunNative(UINT32_MAX);
   backend.targets.EvictSurfaceTargets();
-  native_d3d::NativeReport(backend.swaps_, backend.lists.native_draws_, backend.lists.native_bad_,
-                           [this] { return backend.targets.SurfaceReport(); });
   backend.recorder.FlushDeferred();
   // The draws whose pipeline was not ready over the last 300 frames, when there were any.
   if (backend.swaps_ % 300 == 0) {

@@ -9,7 +9,4 @@
 // (gpu/core/host.cpp). The rest are the same calls in the same order, read off the generated code.
 namespace renut::d3d::port {
 
-// Registers the handler.
-void RegisterStartup();
-
 }  // namespace renut::d3d::port

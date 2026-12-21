@@ -38,9 +38,7 @@ bool DrawIndexedVertices(PPCContext& ctx, uint8_t* base) {
         address = Phys(start * 2 + ib_base);
         size = (chunk & 0x00FFFFFF) | endian;
       }
-      if (extent) Bump(g_counts.screen_extent);
       d.out.Draw(DrawMode(base, dev) | extent, viz, initiator, address, size, serial);
-      Bump(g_counts.draws);
       const uint32_t left = count - chunk;
       if (!left) break;
       const uint32_t overlap = U32(base, kPrimitiveSplit + primitive * 8 + 4);
@@ -116,9 +114,7 @@ bool DrawIndexedTessellatedVertices(PPCContext& ctx, uint8_t* base) {
         address = Phys(start * 2 + ib_base);
         size = (chunk & 0x00FFFFFF) | endian;
       }
-      if (extent) Bump(g_counts.screen_extent);
       d.out.Draw(DrawMode(base, dev) | extent, viz, initiator, address, size, serial);
-      Bump(g_counts.draws);
       const uint32_t left = count - chunk;
       if (!left) break;
       const uint32_t overlap = U32(base, kTessSplit + primitive * 8 + 4);
@@ -141,9 +137,7 @@ bool DrawVertices(PPCContext& ctx, uint8_t* base) {
     while (true) {
       const uint32_t chunk = SplitCount(base, primitive, count);
       d.out.BaseVertex(start);
-      if (extent) Bump(g_counts.screen_extent);
       d.out.Draw(DrawMode(base, dev) | extent, viz, (chunk << 16) | (primitive & 0x3F) | 0x80, 0, 0, serial);
-      Bump(g_counts.draws);
       const uint32_t left = count - chunk;
       if (!left) break;
       const uint32_t overlap = U32(base, kPrimitiveSplit + primitive * 8 + 4);
@@ -158,7 +152,6 @@ bool BeginVertices(PPCContext& ctx, uint8_t* base) {
   const uint32_t dev = ctx.r3.u32, primitive = ctx.r4.u32, count = ctx.r5.u32, stride = ctx.r6.u32;
   const uint32_t serial = DrawSerial();
   auto lock = LockUnlessOwn(dev);
-  Bump(g_counts.begin_vertices);
   const uint32_t dwords = (count * stride) >> 2;
   const uint32_t data = ScratchAlloc(dwords * 4);
   if (!data) {
@@ -179,7 +172,6 @@ bool BeginVertices(PPCContext& ctx, uint8_t* base) {
     const uint32_t fetch[6] = {1, 0, 1, 0, Phys(data) | 3, 0x10000002u | ((dwords << 2) & 0x03FFFFFCu)};
     d.out.State(RENUT_STATE_WORD(fetch) + 31 * 6, fetch, 6);
     d.out.Draw(DrawMode(base, dev), VizToken(base, dev), (count << 16) | (primitive & 0x3F) | 0x80, 0, 0, serial);
-    Bump(g_counts.draws);
   });
   S64(base, dev + 24, U64(base, dev + 24) | 1);
   S32(base, dev + 13444, U32(base, dev + kRingWrite));
@@ -198,7 +190,6 @@ bool BeginIndexedVertices(PPCContext& ctx, uint8_t* base) {
   const uint32_t index_dwords = wide ? indices : (indices + 1) >> 1;
   const uint32_t serial = DrawSerial();
   auto lock = LockUnlessOwn(dev);
-  Bump(g_counts.indexed_up);
   const uint32_t vertex_data = ScratchAlloc(vertex_dwords * 4), index_data = ScratchAlloc(index_dwords * 4);
   if (!vertex_data || !index_data) {
     if (index_out) S32(base, index_out, 0);
@@ -225,7 +216,6 @@ bool BeginIndexedVertices(PPCContext& ctx, uint8_t* base) {
     List& list = d.out.list();
     list.indices_named = false;  // the next indexed draw names its buffer again
     d.out.Draw(DrawMode(base, dev), VizToken(base, dev), initiator, Phys(index_data), size, serial);
-    Bump(g_counts.draws);
   });
   S64(base, dev + 24, U64(base, dev + 24) | 1);
   if (index_out) S32(base, index_out, index_data);

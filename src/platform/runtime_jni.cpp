@@ -14,6 +14,7 @@
 #include <rex/settings_registry.h>
 #include "adpf.h"
 #include "android_drivers.h"
+#include "d3d/device/state.h"
 #include "d3d/frontend/native_d3d.h"
 #include "d3d/hooks/layer.h"
 #include "guest/host_support.h"
@@ -279,12 +280,11 @@ Java_org_renut_android_RuntimeActivity_nativeValidate(JNIEnv* env, jobject activ
       renut::android::SetSurface(window);
       ANativeWindow_release(window);  // the window driver holds its own reference
       renut::d3d::SetShaderDumpDirectory((root / "shader-dump").string());
-      renut::native_d3d::SetFilesDirectory(root.string());
       // The SDK runs no graphics driver: the native Plume renderer owns the window, and the GPU backend that
       // feeds it (gpu/core/host.cpp) starts when the game creates its Direct3D device.
       std::string plume_error;
       if (!renut::PlumeRenderer::Start(renut::android::Surface(), &plume_error)) throw std::runtime_error(plume_error);
-      renut::d3d::RegisterPlumeHandlers();
+      renut::d3d::port::InitPortCallbacks();
       note("Plume nativo: janela assumida; desenhos, resolves e swaps executados pelo Plume com os shaders recompilados.");
       renut::SetPlumeMissDumpDirectory((root / "plume-miss").string());
       renut::SetPlumePipelineCachePath((root / (plume_env.empty() ? std::string("plume-pipelines.bin")
