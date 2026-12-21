@@ -176,28 +176,6 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     return true;
   }
 
-  // Hi-Z: a draw whose box lies wholly outside the frustum or the scissor puts
-  // nothing on the target; it is dropped before its targets, textures, streams,
-  // constants and pipeline cost anything. Exact (hiz_model.h). The resolves a
-  // dropped draw would have fetched are fetched by the draws that remain: only
-  // mesh draws (triangles through a vertex model) are ever dropped, never the
-  // full-screen passes that read the scene's copies.
-  if (backend.hiz.mode_ && !patch_list && !rect_list && !point_list && vs->compiled) {
-    // One call in 16 is timed (the clock reads are a cost of their own).
-    const bool timed = (++hiz_timer_phase_ & 15) == 0;
-    backend.hiz.hiz_stage_timing_ = timed;
-    std::chrono::steady_clock::time_point cull_start;
-    if (timed) cull_start = std::chrono::steady_clock::now();
-    const bool dropped = backend.hiz.HizCullDraw(*vs, prim_type, index_count, index_buffer_info, color_pass);
-    if (timed) {
-      backend.stats_.hiz_cull_ns += 16 * uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                              std::chrono::steady_clock::now() - cull_start).count());
-    }
-    if (dropped) {
-      ++backend.stats_.hiz_culled_total;
-      return true;
-    }
-  }
   // Render targets.
   const uint32_t pitch = backend.targets.SurfacePitch();
   if (!pitch) return true;

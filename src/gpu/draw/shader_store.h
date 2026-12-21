@@ -70,10 +70,6 @@ class HostShader : public Shader {
   // One hash of each fetch table (vertex form, domain form), made the first
   // time a draw keys a pipeline by it (0: not made yet).
   uint64_t fetch_spec_hash[2] = {0, 0};
-  // Hi-Z: the model entry last found for this shader and the (masked) booleans
-  // it was found under, so a draw does not hash and look them up again.
-  void* hiz_entry = nullptr;
-  uint32_t hiz_bools[8] = {};
   // Format-17 elements to repack (offset, stride) by stream, found once the
   // shader is compiled; signature mixes them for the stream memo.
   std::array<std::vector<std::pair<uint32_t, uint32_t>>, 17> repack;

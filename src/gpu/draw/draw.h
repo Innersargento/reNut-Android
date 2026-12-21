@@ -84,7 +84,6 @@ struct Draw {
   std::vector<DeferredSlot> deferred_slots_, flushing_slots_, draw_slots_;
   uint64_t deferred_signature_ = 0;
   bool in_issue_draw_ = false;
-  uint32_t hiz_timer_phase_ = 0;
   LookupMemo<std::unique_ptr<RenderPipeline>, 13> pipeline_memo_;
   std::unordered_set<uint64_t> failed_pipelines_;
   // The texture a fetch at `address` sees: whichever resolve wrote there

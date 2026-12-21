@@ -259,49 +259,6 @@ namespace renut::gpu {
 
   inline constexpr size_t kMaxDeferred = 384;
 
-  struct HizModelEntry {
-    std::shared_ptr<renut::hiz::Model> model;
-  };
-
-  // An object-space box of the fetched element over the vertices a draw reads,
-  // kept while guest memory under it is not written.
-  struct HizBox {
-    bool valid = false;
-    float lo[4] = {}, hi[4] = {};
-    // Instanced models: the distinct values of the address register over the
-    // draw's vertex indices, and one vertex index for each (the model's
-    // coefficients are a function of a0 alone). Zero for the usual model.
-    static constexpr uint32_t kMaxVariants = 8;
-    uint32_t variants = 0;
-    uint32_t variant_vid[kMaxVariants] = {};
-    uint32_t vertex_base = 0, vertex_size = 0, index_base = 0, index_size = 0;
-    uint64_t checksum = 0;
-    uint64_t checked_frame = 0;
-    // Of its pool slot (HiZ::hiz_pool_): moves on when the box goes, which is
-    // what tells a front entry that its box is gone.
-    uint32_t gen = 1;
-  };
-
-  // How often draws of a mesh (all of its instances together) were found outside
-  // the frustum, decayed: a mesh that is almost never culled is only sampled
-  // (HizCullDraw), because its tests cost more than they save. Direct-mapped by a
-  // key of the model, the fetch range and the index range; a collision restarts it.
-  struct HizCold {
-    uint64_t key = 0;
-    uint32_t seen = 0, culled = 0, phase = 0;
-  };
-
-  // A direct-mapped front for hiz_boxes_: the same mesh and index range come
-  // back draw after draw and frame after frame. An entry names its box by pool
-  // slot and the slot's generation: erasing one box ends only that box's entries
-  // (a global generation emptied the whole front at every guest write that hit
-  // any box, tens of times a frame).
-  struct HizFront {
-    uint64_t key = 0;
-    uint32_t slot = 0;
-    uint32_t gen = 0;  // 0: empty (a slot's generation starts at 1)
-  };
-
   // ---- Recording thread (files/plume-recthread) ----
   // The draws of a frame are decoded on this thread (IssueDraw makes a packet
   // out of the guest's state) and recorded on another: EmitDraw's Vulkan calls,

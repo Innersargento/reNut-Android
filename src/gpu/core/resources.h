@@ -264,29 +264,10 @@ struct Stats {
   uint64_t depth_aliased = 0, depth_restored = 0, depth_dropped = 0, depth_abandoned = 0;
   // New pipelines the precompilation had built before their draw came.
   uint64_t pipelines_prebuilt = 0;
-  // Hi-Z (hiz_model.h): colour/depth-only draws looked at, the ones with a
-  // model and a box, the ones that could not be dropped for lack of either,
-  // and the ones whose box lay wholly outside the frustum or the scissor.
-  uint64_t hiz_seen[2] = {}, hiz_eligible[2] = {}, hiz_no_model[2] = {}, hiz_no_box[2] = {};
-  uint64_t hiz_frustum[2] = {}, hiz_scissor[2] = {}, hiz_skipped[2] = {};
-  // Of hiz_frustum: boxes wholly below an enabled user clip plane.
-  uint64_t hiz_clip_plane[2] = {};
-  uint64_t hiz_boxes_made = 0, hiz_box_us = 0, hiz_box_hits = 0, hiz_models = 0, hiz_models_valid = 0,
-           hiz_model_us = 0;
-  // Boxes: erased by guest writes, made but not kept (memory the guest protects),
-  // made invalid, and the vertices read to make them.
-  uint64_t hiz_box_drops = 0, hiz_box_uncached = 0, hiz_box_invalid = 0, hiz_box_vertices = 0;
-  uint64_t hiz_culled_total = 0;
   // Windows closed, and the draws they held, by reason: 0 elsewhere, 1 state change, 2 full, 3 an immediate
   // draw, 4 something the draw itself needed (a texture, a barrier).
   uint64_t flush_windows[8] = {}, flush_draws[8] = {};
-  uint64_t hiz_cull_ns = 0;
   uint64_t stream_memo_hits = 0;
-  uint64_t hiz_stage_ns[4] = {};  // model lookup, box lookup, constants evaluation, plane/scissor tests (sampled, scaled)
-  // Draws with no model by why (renut::hiz::Why), depth-only [0] and colour [1].
-  uint64_t hiz_why_model[2][12] = {};
-  // Why a draw was not considered: no indices, primitive, memory export, clip/viewport state, constant base.
-  uint64_t hiz_why[5] = {};
 };
 
 }  // namespace renut::gpu

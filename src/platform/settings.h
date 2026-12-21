@@ -17,9 +17,6 @@ class Settings final : public rex::SettingOwner {
                "default: the game polls D3D_CBlocker_Check tens of millions of times a "
                "second while it waits for a fence, and counting every call cost a quarter "
                "of the process's cycles in one atomic increment");
-  REX_SETTING(rex::i32, plume_hiz, 2,
-              "Hi-Z culling: 0 off, 1 only counts what could be dropped, 2 drops the draws whose bounding box "
-               "lies wholly outside the view frustum, the scissor or an enabled user clip plane (docs/performance/HIZ.md)");
   REX_SETTING(rex::i32, plume_adaptive_patches, 1,
               "Tessellate adaptive triangle patches (the water) at the levels the game works out for "
                "each edge, a patch off screen being one triangle, instead of every patch at the draw's "

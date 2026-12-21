@@ -128,11 +128,6 @@ void Swap::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbuffer_width,
     poly_offset_scale_ = poly_offset * 0.01f;
 
     backend.draw.ui_depth_fix_ = renut::GetSettings().plume_ui_depth_fix.Get();
-    const int hiz = std::clamp(renut::GetSettings().plume_hiz.Get(), 0, 2);
-    if (uint32_t(hiz) != backend.hiz.mode_) {
-      REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume Hi-Z mode {} (0 off, 1 counts, 2 frustum/scissor/clip plane)", hiz);
-    }
-    backend.hiz.mode_ = uint32_t(hiz);
 
     const int bc = std::clamp(renut::GetSettings().plume_bc_textures.Get(), 0, 1);
     if (uint32_t(bc) != bc_mode_) {

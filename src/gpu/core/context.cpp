@@ -204,7 +204,6 @@ bool GpuBackend::SetupContext() {
 
   for (auto& list : lists_) list = queue_->createCommandList();
   targets.list_ = lists_[0].get();
-  hiz.mode_ = uint32_t(std::clamp(renut::GetSettings().plume_hiz.Get(), 0, 2));
   no_shadows_ = renut::GetSettings().plume_no_shadows.Get();
   no_bloom_ = renut::GetSettings().plume_no_bloom.Get();
   swap.adaptive_mode_ = uint32_t(std::clamp(renut::GetSettings().plume_adaptive_patches.Get(), 0, 1));

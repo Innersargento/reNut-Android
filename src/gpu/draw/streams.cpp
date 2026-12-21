@@ -159,10 +159,6 @@ void Streams::DrainWatchHits() {
       }
     }
   }
-  // Boxes the Hi-Z culling made from memory the guest has written.
-  if (!backend.hiz.hiz_boxes_.empty()) {
-    for (const auto& [start, length] : hits) backend.hiz.HizDropBoxes(start, length);
-  }
 }
 
 bool Streams::RepackedStream(uint32_t address, uint32_t size, xenos::Endian endian,

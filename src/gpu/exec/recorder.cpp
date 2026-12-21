@@ -380,7 +380,6 @@ void Recorder::FlushDeferred(uint32_t reason) {
 // fetch constant 0 pointing at three vertices of the rectangle, and no window
 // offset or scissor to apply.
 // ---------------------------------------------------------------------------
-// Hi-Z: boxes, frustum and scissor culling (see hiz_model.h)
 // ---------------------------------------------------------------------------
 
 }  // namespace renut::gpu

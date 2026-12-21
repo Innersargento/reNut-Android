@@ -10,7 +10,6 @@
 #include "gpu/exec/lists.h"
 #include "gpu/draw/draw.h"
 #include "gpu/exec/recorder.h"
-#include "gpu/draw/hiz.h"
 #include "gpu/targets/resolve.h"
 #include "gpu/draw/patches.h"
 #include "gpu/targets/swap.h"
@@ -214,7 +213,6 @@ class GpuBackend final {
   Lists lists{*this};
   Draw draw{*this};
   Recorder recorder{*this};
-  HiZ hiz{*this};
   Resolve resolve{*this};
   Patches patches{*this};
   Swap swap{*this};

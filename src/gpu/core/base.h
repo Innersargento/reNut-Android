@@ -18,7 +18,6 @@
 #include "gpu/xenos/xenos_ucode_key.h"
 #include "vendor/smolv/smolv.h"
 #include "plume/spirv/descriptor_sets.h"
-#include "gpu/draw/hiz_model.h"
 
 #include <pthread.h>
 #include <thread>

@@ -9,7 +9,7 @@
 //   resources.h       render targets, resolved images, guest textures, statistics
 //   types.h           types and constants of the backend (hoisted out of its class)
 //   targets.h, textures.h, pipelines.h, streams.h, shaders.h, lists.h, draw.h, recorder.h,
-//   hiz.h, resolve.h, patches.h, swap.h
+//   resolve.h, patches.h, swap.h
 //                     the subsystems: one struct each, with its state and its methods
 //   backend.h         GpuBackend, which owns them; a subsystem reaches the others and the shared
 //                     state (device, memory, statistics) through its `backend` reference
@@ -26,7 +26,6 @@
 //   native_exec.cpp   the native lists the D3D front end records
 //   draw.cpp          IssueDraw
 //   recorder.cpp      draw recording thread, deferred draws, device-lost report
-//   hiz.cpp           Hi-Z culling
 //   resolve.cpp       resolves and depth copies
 //   patches.cpp       tessellation patch expansion
 //   swap.cpp          IssueSwap, the frame's present
