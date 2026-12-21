@@ -471,6 +471,20 @@ class GridWalker {
             const uint32_t s = std::bit_cast<uint32_t>(start.e[i]);
             inside = inside && ((s | hit) == s);
           }
+          // Refine sphere test with exact AABB n-vertex check against the same 6 outward frustum planes.
+          if (inside &&
+              box_min.e[0] <= box_max.e[0] && box_min.e[1] <= box_max.e[1] && box_min.e[2] <= box_max.e[2]) {
+            for (uint32_t k = 0; k < 6; ++k) {
+              const V4 p = mem_.ReadV4Aligned(planes + 16 * k);
+              const float nx = p.e[0] >= 0.0f ? box_min.e[0] : box_max.e[0];
+              const float ny = p.e[1] >= 0.0f ? box_min.e[1] : box_max.e[1];
+              const float nz = p.e[2] >= 0.0f ? box_min.e[2] : box_max.e[2];
+              if (p.e[0] * nx + p.e[1] * ny + p.e[2] * nz + p.e[3] * c.e[3] > 0.0f) {
+                inside = false;
+                break;
+              }
+            }
+          }
         }
         if (inside) {
           if (view == 2 && mem_.Read<uint32_t>(args_.scene + kSceneOcclusion) && occlusion_on) {
