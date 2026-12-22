@@ -359,7 +359,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
       }
     } else if (fetch.dimension == xenos::DataDimension::k2DOrStacked) {
       backend.textures.fetch_slot_ = int(slot);
-      texture_descriptor[slot] = backend.textures.GetGuestTexture(fetch);
+      texture_descriptor[slot] = backend.textures.GetGuestTexture(fetch, (vertex_slots >> slot) & 1);
       backend.textures.fetch_slot_ = -1;
       if (fetch.stacked) stack_descriptor[slot] = backend.textures.GetGuestStackedTexture(fetch);
     } else if (fetch.dimension == xenos::DataDimension::kCube) {

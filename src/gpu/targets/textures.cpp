@@ -203,7 +203,7 @@ const FetchLayout* Textures::LayoutOfByContents(
   return &layout;
 }
 
-uint32_t Textures::GetGuestTexture(const xenos::TextureFetch& fetch) {
+uint32_t Textures::GetGuestTexture(const xenos::TextureFetch& fetch, bool vertex_data) {
   const uint32_t address = fetch.base_address << 12;
   if (!address) return 0;
   const FetchLayout* fetch_layout = LayoutOf(fetch);
@@ -253,6 +253,10 @@ uint32_t Textures::GetGuestTexture(const xenos::TextureFetch& fetch) {
   }
   GuestTexture& texture = *texture_node;
   if (texture.failed) return 0;
+  // Transcoding is lossy, and a vertex shader reads data, not a picture: the sea of the first world drops every
+  // vertex whose mask texel is not exactly 0, and a 0 came out of ETC2 as up to 2/255, so no sea was drawn. Such a
+  // texture is decoded to RGBA8, and stays so for the pixel shaders that sample it too.
+  if (vertex_data && backend.etc2_transcode_) texture.bc_blocked = true;
   // The block format this texture is kept in: its own when the device samples
   // it and the blocks fit, RGBA8 decoded on the CPU otherwise (and always while
   // a texture dump asks for the decoded pixels).

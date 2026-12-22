@@ -12,7 +12,8 @@ struct Textures {
 
   const FetchLayout* LayoutOf(const xenos::TextureFetch& fetch);
   const FetchLayout* LayoutOfByContents(const xenos::TextureFetch& fetch);
-  uint32_t GetGuestTexture(const xenos::TextureFetch& fetch);
+  // `vertex_data`: a vertex shader samples it, so its values must be the guest's own: it is not transcoded to ETC2.
+  uint32_t GetGuestTexture(const xenos::TextureFetch& fetch, bool vertex_data = false);
   uint32_t GetGuestCubeTexture(const xenos::TextureFetch& fetch);
   uint32_t GetGuestStackedTexture(const xenos::TextureFetch& fetch);
   uint32_t GetGuestVolumeTexture(const xenos::TextureFetch& fetch);
