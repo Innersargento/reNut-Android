@@ -178,6 +178,8 @@ struct GuestTexture {
   // the CPU), and whether the compressed upload was tried and did not fit.
   BcKind bc = BcKind::kNone;
   bool bc_blocked = false;
+  // A vertex shader samples it: kept exact and at full quality (GetGuestTexture).
+  bool vertex_data = false;
   // Guest mips below the host image's top level (max dimension and quality).
   uint32_t skip = 0;
   // Stacked textures: halvings of the pixels on the CPU (a stack without mips under texture quality).

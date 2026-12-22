@@ -224,18 +224,6 @@ uint32_t Textures::GetGuestTexture(const xenos::TextureFetch& fetch, bool vertex
   if (backend.max_texture_dim_) {
     while (skip + 1 < levels && std::max(layouts[skip].width, layouts[skip].height) > backend.max_texture_dim_) ++skip;
   }
-  // Texture quality: one mip lower for half, two for quarter, on a texture the
-  // guest filters across mips, and never to a side under 64 px. What it reads
-  // from its base level alone (the interface, fonts) is not touched.
-  if (backend.texture_quality_ && !fetch_layout->base_map) {
-    uint32_t reduced = 0;
-    while (reduced < backend.texture_quality_ && reduced + 1 < levels &&
-           std::max(layouts[reduced + 1].width, layouts[reduced + 1].height) >= 64) {
-      ++reduced;
-    }
-    skip = std::max(skip, reduced);
-  }
-  const uint32_t host_levels = levels - skip;
   // The slot's own record of the texture its constant resolved to last draw
   // (see SlotObject), checked against the layout it was made for.
   SlotObject* slot_object = objkeys_ && fetch_slot_ >= 0 ? &slot_objects_[uint32_t(fetch_slot_) & 31] : nullptr;
@@ -253,10 +241,24 @@ uint32_t Textures::GetGuestTexture(const xenos::TextureFetch& fetch, bool vertex
   }
   GuestTexture& texture = *texture_node;
   if (texture.failed) return 0;
-  // Transcoding is lossy, and a vertex shader reads data, not a picture: the sea of the first world drops every
-  // vertex whose mask texel is not exactly 0, and a 0 came out of ETC2 as up to 2/255, so no sea was drawn. Such a
-  // texture is decoded to RGBA8, and stays so for the pixel shaders that sample it too.
-  if (vertex_data && backend.etc2_transcode_) texture.bc_blocked = true;
+  // A vertex shader reads data, not a picture. The sea of the first world drops every vertex whose mask texel is not
+  // exactly 0: ETC2 made a 0 up to 2/255 and no sea was drawn, and in a lower mip the mask's edges spread over the
+  // sea and left holes in it. Such a texture is never transcoded (RGBA8 instead) nor lowered by the texture quality,
+  // and stays so for the pixel shaders that sample it too.
+  if (vertex_data) texture.vertex_data = true;
+  if (texture.vertex_data && backend.etc2_transcode_) texture.bc_blocked = true;
+  // Texture quality: one mip lower for half, two for quarter, on a texture the
+  // guest filters across mips, and never to a side under 64 px. What it reads
+  // from its base level alone (the interface, fonts) is not touched, nor is what a vertex shader reads.
+  if (backend.texture_quality_ && !fetch_layout->base_map && !texture.vertex_data) {
+    uint32_t reduced = 0;
+    while (reduced < backend.texture_quality_ && reduced + 1 < levels &&
+           std::max(layouts[reduced + 1].width, layouts[reduced + 1].height) >= 64) {
+      ++reduced;
+    }
+    skip = std::max(skip, reduced);
+  }
+  const uint32_t host_levels = levels - skip;
   // The block format this texture is kept in: its own when the device samples
   // it and the blocks fit, RGBA8 decoded on the CPU otherwise (and always while
   // a texture dump asks for the decoded pixels).
