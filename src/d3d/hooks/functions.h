@@ -406,3 +406,8 @@ X(D3D_GetMipTailLevelOffsetCoords)
 X(D3D_FindTextureSize)
 X(D3D_SetTextureHeader)
 X(D3D_InitializePresentationParameters)
+
+// The game's own visibility tests (guest/visibility.cpp).
+X(Visibility_UpdateObjectViews)
+X(Visibility_TestQueueEntry)
+X(Visibility_QueuePart)

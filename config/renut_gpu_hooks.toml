@@ -403,3 +403,8 @@
 0x8264DF28 = {name = "Direct3D_CreateDevice"}
 0x8264E670 = {name = "XGRegisterPixelShader"}
 0x8264E7B8 = {name = "XGRegisterVertexShader"}
+
+# The game's own visibility tests (guest/visibility.cpp), dispatched with the hooks above.
+0x8224B030 = {name = "Visibility_UpdateObjectViews"}
+0x823ABEF0 = {name = "Visibility_QueuePart"}
+0x823ACB10 = {name = "Visibility_TestQueueEntry"}

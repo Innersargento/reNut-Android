@@ -27,6 +27,7 @@
 #include "d3d/hooks/layer.h"
 #include "d3d/frontend/native_d3d.h"
 #include "guest/host_support.h"
+#include "guest/visibility.h"
 
 #include <algorithm>
 #include <array>
@@ -1159,6 +1160,19 @@ bool Handle_D3D_SetTextureHeader(PPCContext& ctx, uint8_t* base) {
   SetTextureHeaderVa(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32,
                      ctx.r9.u32, ctx.r10.u32, stack_u32(84), stack_u32(92), stack_u32(100),
                      stack_u32(108), stack_u32(116), stack_u32(124));
+  return true;
+}
+
+bool Handle_Visibility_UpdateObjectViews(PPCContext& ctx, uint8_t* base) {
+  renut::visibility::UpdateObjectViews(ctx, base);
+  return true;
+}
+bool Handle_Visibility_TestQueueEntry(PPCContext& ctx, uint8_t* base) {
+  renut::visibility::TestQueueEntry(ctx, base);
+  return true;
+}
+bool Handle_Visibility_QueuePart(PPCContext& ctx, uint8_t* base) {
+  renut::visibility::QueuePart(ctx, base);
   return true;
 }
 

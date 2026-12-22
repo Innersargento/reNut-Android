@@ -1,6 +1,9 @@
 // Native implementations of the game's visibility pass hooks:
 //   - sub_823B65F0: software-occlusion box test against the 192x96 depth buffer (24x12 tiles of 8x8)
 //   - sub_823AC218: visibility grid walk, cell lookup, render-queue allocation, and frustum culling
+//   - Visibility_TestQueueEntry: frustum, small-object and occlusion tests of one render-queue entry
+//   - Visibility_UpdateObjectViews: the views that see a loose object's sphere
+//   - Visibility_QueuePart: render-queue entry of one part of a model
 #include <algorithm>
 #include <bit>
 #include <climits>
@@ -12,6 +15,11 @@
 #include <rex/ppc/recompiled_code.h>
 
 #include "guest/guest_mem.h"
+#include "guest/visibility.h"
+
+REX_EXTERN(sub_823B4BE0);  // the grid cell that holds a box
+REX_EXTERN(sub_823B65F0);  // the occlusion box test, hooked below
+REX_EXTERN(sub_8224B228);  // a loose object's bounding sphere
 
 namespace renut::visibility {
 namespace {
@@ -45,6 +53,10 @@ constexpr uint32_t kNoCellRecord = 0x82E5E660;
 constexpr uint32_t kNodeTail = 0x8212B830;
 constexpr uint32_t kFrustumSelect = 0x8212B610;  // sub_823AC958 v126
 constexpr uint32_t kFrustumBase = 0x82FAE330;    // sub_823AC958 v127
+// The two views loose objects are tested against: a flag word each at +16, then 168 bytes a view from +24,
+// its six planes (a, b, c, d) from +72.
+constexpr uint32_t kObjectViews = 0x82FAB198;
+constexpr uint32_t kIdentity = 0x82FAE290;       // the matrix a part is queued with
 
 // Occlusion buffer dimensions.
 constexpr int kBufferWidth = 192;
@@ -250,6 +262,60 @@ bool QueryBox(GuestMem mem, uint32_t renderer, const V4& box_min, const V4& box_
 }
 
 // ---------------------------------------------------------------------------
+// Sphere against six planes, shared by the tests below
+// ---------------------------------------------------------------------------
+
+// The point the planes are dotted with: the centre, with the lanes `mask` sets taken from the game's constant.
+V4 PlanePoint(GuestMem mem, const uint32_t (&mask)[4], const V4& centre) {
+  const V4 select = mem.ReadV4Aligned(kFrustumSelect);
+  V4 point;
+  for (int i = 0; i < 4; ++i) {
+    point.e[i] = std::bit_cast<float>((mask[i] & std::bit_cast<uint32_t>(select.e[i])) |
+                                      (~mask[i] & std::bit_cast<uint32_t>(centre.e[i])));
+  }
+  return point;
+}
+
+// The guest's test as it is: the planes' "outside" masks are ORed into a constant, and the sphere is in when
+// the result still equals that constant.
+template <typename Plane>
+bool SphereInside(GuestMem mem, const V4& point, float radius, Plane&& plane) {
+  const V4 start = mem.ReadV4Aligned(kFrustumBase);
+  uint32_t hit = 0;
+  for (uint32_t k = 0; k < 6; ++k) {
+    if (Dot4(point, plane(k)) > radius) {
+      hit = ~0u;
+      break;
+    }
+  }
+  bool inside = true;
+  for (int i = 0; i < 4; ++i) {
+    const uint32_t s = std::bit_cast<uint32_t>(start.e[i]);
+    inside = inside && ((s | hit) == s);
+  }
+  return inside;
+}
+
+// False when the box is wholly outside one of the planes; `w` is the plane point's fourth lane. A box with
+// its corners out of order says nothing.
+bool BoxInside(GuestMem mem, uint32_t planes, const V4& box_min, const V4& box_max, float w) {
+  if (!(box_min.e[0] <= box_max.e[0] && box_min.e[1] <= box_max.e[1] && box_min.e[2] <= box_max.e[2])) return true;
+  for (uint32_t k = 0; k < 6; ++k) {
+    const V4 p = mem.ReadV4Aligned(planes + 16 * k);
+    const float nx = p.e[0] >= 0.0f ? box_min.e[0] : box_max.e[0];
+    const float ny = p.e[1] >= 0.0f ? box_min.e[1] : box_max.e[1];
+    const float nz = p.e[2] >= 0.0f ? box_min.e[2] : box_max.e[2];
+    if (p.e[0] * nx + p.e[1] * ny + p.e[2] * nz + p.e[3] * w > 0.0f) return false;
+  }
+  return true;
+}
+
+// v67, the callers' lane mask: host lanes are guest elements reversed.
+void LaneMask(const PPCContext& ctx, uint32_t (&mask)[4]) {
+  for (int i = 0; i < 4; ++i) mask[i] = ctx.v67.u32[3 - i];
+}
+
+// ---------------------------------------------------------------------------
 // Visibility grid walk & frustum test (sub_823AC218)
 // ---------------------------------------------------------------------------
 
@@ -262,6 +328,51 @@ struct WalkArgs {
   uint32_t select_mask[4];  // caller's v67
   V4 cell_floor;            // caller's v77
 };
+
+// ---------------------------------------------------------------------------
+// The render queue, shared by the grid walk and Visibility_QueuePart
+// ---------------------------------------------------------------------------
+
+// The four views' modes of a grid cell.
+uint32_t VisibilityRecord(GuestMem mem, uint32_t scene, uint32_t cell) {
+  if (cell == kNone) return kNoCellRecord;
+  const auto* grid = mem.Ptr<GridDesc>(mem.Read<uint32_t>(scene + kSceneGrids + ((cell >> 24) & 0xFF) * 4));
+  uint32_t idx = uint32_t(grid->dims[1] * int32_t(cell & 0xFF)) + ((cell >> 8) & 0xFF);
+  idx = uint32_t(int32_t(idx) * grid->dims[0]) + ((cell >> 16) & 0xFF);
+  return grid->records + (idx << 4);
+}
+
+uint32_t AllocBlock(GuestMem mem, uint32_t pool) {
+  const uint32_t n = mem.Read<uint32_t>(pool + kPoolBlocks);
+  mem.Write<uint32_t>(pool + kPoolBlocks, n + 1);
+  return pool + ((n + 12288) << 6);
+}
+
+// A cleared queue node with its first block (sub_8224B5C0).
+uint32_t AllocQueueNode(GuestMem mem, uint32_t pool) {
+  const uint32_t n = mem.Read<uint32_t>(pool + kPoolNodes);
+  mem.Write<uint32_t>(pool + kPoolNodes, n + 1);
+  const uint32_t q = pool + n * 96;
+  mem.Zero(q, 96);
+  const uint32_t block = AllocBlock(mem, pool);
+  mem.Write<uint32_t>(q + 4, block);
+  mem.Write<uint32_t>(q + 8, block);
+  mem.Write<uint32_t>(q + 12, 1);
+  mem.Write<uint32_t>(q + 80, kNone);
+  return q;
+}
+
+// Appends node `q` to the builder's queue `list`, seen by all four views until tested.
+uint32_t Enqueue(GuestMem mem, uint32_t builder, uint32_t list, uint32_t q) {
+  const uint32_t count_va = builder + (list + 2) * 4;
+  const uint32_t count = mem.Read<uint32_t>(count_va);
+  const uint32_t entry = mem.Read<uint32_t>(builder + (list + 4) * 4) + count * 28;
+  mem.Write<uint32_t>(entry, q);
+  for (uint32_t off = 4; off <= 16; off += 4) mem.Write<uint32_t>(entry + off, 1);
+  mem.Write<uint16_t>(entry + 20, 0);
+  mem.Write<uint32_t>(count_va, count + 1);
+  return entry;
+}
 
 class GridWalker {
  public:
@@ -308,7 +419,7 @@ class GridWalker {
       mem_.Write<uint32_t>(node + 36, cell);
     }
 
-    const uint32_t record = VisibilityRecord(cell);
+    const uint32_t record = VisibilityRecord(mem_, args_.scene, cell);
     if (MaySee(record, centre, radius)) {
       if (mem_.Read<uint32_t>(node + 32) & kFlagParts) {
         QueueParts(node, record);
@@ -326,14 +437,6 @@ class GridWalker {
     }
   }
 
-  uint32_t VisibilityRecord(uint32_t cell) const {
-    if (cell == kNone) return kNoCellRecord;
-    const auto* grid = mem_.Ptr<GridDesc>(mem_.Read<uint32_t>(args_.scene + kSceneGrids + ((cell >> 24) & 0xFF) * 4));
-    uint32_t idx = uint32_t(grid->dims[1] * int32_t(cell & 0xFF)) + ((cell >> 8) & 0xFF);
-    idx = uint32_t(int32_t(idx) * grid->dims[0]) + ((cell >> 16) & 0xFF);
-    return grid->records + (idx << 4);
-  }
-
   bool MaySee(uint32_t record, const V4& centre, float radius) const {
     if (mem_.Read<uint32_t>(record) || mem_.Read<uint32_t>(record + 4) || mem_.Read<uint32_t>(record + 12)) {
       return true;
@@ -347,25 +450,6 @@ class GridWalker {
     size = static_cast<float>(double(size) * double(radius));
     size = static_cast<float>(double(size) * double(mem_.Read<float>(kScreenFactor)));
     return !(size < globals_->small_cull_limit);
-  }
-
-  uint32_t AllocBlock(uint32_t pool) {
-    const uint32_t n = mem_.Read<uint32_t>(pool + kPoolBlocks);
-    mem_.Write<uint32_t>(pool + kPoolBlocks, n + 1);
-    return pool + ((n + 12288) << 6);
-  }
-
-  uint32_t AllocQueueNode(uint32_t pool) {
-    const uint32_t n = mem_.Read<uint32_t>(pool + kPoolNodes);
-    mem_.Write<uint32_t>(pool + kPoolNodes, n + 1);
-    const uint32_t q = pool + n * 96;
-    mem_.Zero(q, 96);
-    const uint32_t block = AllocBlock(pool);
-    mem_.Write<uint32_t>(q + 4, block);
-    mem_.Write<uint32_t>(q + 8, block);
-    mem_.Write<uint32_t>(q + 12, 1);
-    mem_.Write<uint32_t>(q + 80, kNone);
-    return q;
   }
 
   void WriteTranslation(uint32_t block, const V4& p) {
@@ -390,32 +474,21 @@ class GridWalker {
     mem_.Write<uint32_t>(q + 88, mem_.Read<uint32_t>(q + 88) | flags_or);
   }
 
-  uint32_t Enqueue(uint32_t q) {
-    const uint32_t count_va = args_.builder + (args_.list + 2) * 4;
-    const uint32_t count = mem_.Read<uint32_t>(count_va);
-    const uint32_t entry = mem_.Read<uint32_t>(args_.builder + (args_.list + 4) * 4) + count * 28;
-    mem_.Write<uint32_t>(entry, q);
-    for (uint32_t off = 4; off <= 16; off += 4) mem_.Write<uint32_t>(entry + off, 1);
-    mem_.Write<uint16_t>(entry + 20, 0);
-    mem_.Write<uint32_t>(count_va, count + 1);
-    return entry;
-  }
-
   void QueueSingle(uint32_t node, uint32_t cell, uint32_t record, const V4& box_min, const V4& box_max,
                    const V4& centre, float radius) {
     const uint32_t pool = mem_.Read<uint32_t>(args_.builder);
-    const uint32_t q = AllocQueueNode(pool);
-    const uint32_t block = AllocBlock(pool);
+    const uint32_t q = AllocQueueNode(mem_, pool);
+    const uint32_t block = AllocBlock(mem_, pool);
     FillQueueNode(node, q, block, mem_.Read<uint32_t>(node + 4), radius, centre, 0x4000);
     WriteTranslation(block, mem_.ReadV4Aligned(node + 48));
-    TestFrustum(Enqueue(q), cell, record, centre, radius, box_min, box_max);
+    TestFrustum(Enqueue(mem_, args_.builder, args_.list, q), cell, record, centre, radius, box_min, box_max);
   }
 
   void QueueParts(uint32_t node, uint32_t record) {
     const uint32_t pool = mem_.Read<uint32_t>(args_.builder);
     const uint32_t first = mem_.Read<uint32_t>(node + 4);
     const uint32_t holder = mem_.Read<uint32_t>(node) + 316;
-    const uint32_t block = AllocBlock(pool);
+    const uint32_t block = AllocBlock(mem_, pool);
     WriteTranslation(block, mem_.ReadV4Aligned(node + 48));
 
     for (int32_t i = 0;; ++i) {
@@ -432,26 +505,18 @@ class GridWalker {
         cell = FindCell(box_max - box_min, (box_min + box_max) * half_);
         mem_.Write<uint32_t>(part + 52, cell);
       }
-      const uint32_t q = AllocQueueNode(pool);
+      const uint32_t q = AllocQueueNode(mem_, pool);
       FillQueueNode(node, q, block, first, radius, centre, 0x14000);
       mem_.Write<uint32_t>(q + 80, lod);
-      TestFrustum(Enqueue(q), cell, record, centre, radius, box_min, box_max);
+      TestFrustum(Enqueue(mem_, args_.builder, args_.list, q), cell, record, centre, radius, box_min, box_max);
     }
   }
 
   void TestFrustum(uint32_t entry, uint32_t cell, uint32_t modes, const V4& centre, float radius, const V4& box_min,
                    const V4& box_max) {
     mem_.Write<uint32_t>(entry + 24, cell);
-    const V4 select = mem_.ReadV4Aligned(kFrustumSelect);
-    const V4 start = mem_.ReadV4Aligned(kFrustumBase);
     const uint32_t occlusion_on = globals_->occlusion_on;
-
-    V4 c;
-    for (int i = 0; i < 4; ++i) {
-      const uint32_t m = args_.select_mask[i];
-      c.e[i] = std::bit_cast<float>((m & std::bit_cast<uint32_t>(select.e[i])) |
-                                    (~m & std::bit_cast<uint32_t>(centre.e[i])));
-    }
+    const V4 c = PlanePoint(mem_, args_.select_mask, centre);
 
     for (uint32_t view = 0; view < 4; ++view) {
       const int32_t mode = mem_.Read<int32_t>(modes + 4 * view);
@@ -460,31 +525,9 @@ class GridWalker {
         bool inside = true;
         if (mode != 2) {
           const uint32_t planes = args_.scene + kSceneViews + view * kViewBytes;
-          uint32_t hit = 0;
-          for (uint32_t k = 0; k < 6; ++k) {
-            if (Dot4(c, mem_.ReadV4Aligned(planes + 16 * k)) > radius) {
-              hit = ~0u;
-              break;
-            }
-          }
-          for (int i = 0; i < 4; ++i) {
-            const uint32_t s = std::bit_cast<uint32_t>(start.e[i]);
-            inside = inside && ((s | hit) == s);
-          }
-          // Refine sphere test with exact AABB n-vertex check against the same 6 outward frustum planes.
-          if (inside &&
-              box_min.e[0] <= box_max.e[0] && box_min.e[1] <= box_max.e[1] && box_min.e[2] <= box_max.e[2]) {
-            for (uint32_t k = 0; k < 6; ++k) {
-              const V4 p = mem_.ReadV4Aligned(planes + 16 * k);
-              const float nx = p.e[0] >= 0.0f ? box_min.e[0] : box_max.e[0];
-              const float ny = p.e[1] >= 0.0f ? box_min.e[1] : box_max.e[1];
-              const float nz = p.e[2] >= 0.0f ? box_min.e[2] : box_max.e[2];
-              if (p.e[0] * nx + p.e[1] * ny + p.e[2] * nz + p.e[3] * c.e[3] > 0.0f) {
-                inside = false;
-                break;
-              }
-            }
-          }
+          inside = SphereInside(mem_, c, radius, [&](uint32_t k) { return mem_.ReadV4Aligned(planes + 16 * k); });
+          // The box, after the sphere.
+          inside = inside && BoxInside(mem_, planes, box_min, box_max, c.e[3]);
         }
         if (inside) {
           if (view == 2 && mem_.Read<uint32_t>(args_.scene + kSceneOcclusion) && occlusion_on) {
@@ -552,7 +595,181 @@ V4 PairToV4(uint64_t hi, uint64_t lo) {
            std::bit_cast<float>(uint32_t(lo >> 32)), std::bit_cast<float>(uint32_t(lo))}};
 }
 
+struct Box {
+  V4 lo, hi;
+};
+
+// Visibility_TestQueueEntry; `box` is the entry's own, when the caller has it. The game's test has only the
+// sphere, and asks the occluders with the cube around it, far larger than a flat or long part.
+void TestEntry(PPCContext& ctx, uint8_t* base, const Box* box) {
+  const GuestMem mem{base};
+  if (box && !(box->lo.e[0] <= box->hi.e[0] && box->lo.e[1] <= box->hi.e[1] && box->lo.e[2] <= box->hi.e[2])) {
+    box = nullptr;
+  }
+  const uint32_t scene = ctx.r4.u32, entry = ctx.r5.u32, modes = ctx.r7.u32, centre_va = ctx.r8.u32;
+  const float radius = static_cast<float>(ctx.f1.f64);
+  const auto* globals = mem.Ptr<VisGlobals>(kGlobals);
+  const uint32_t occlusion_on = globals->occlusion_on, small_cull_on = globals->small_cull_on;
+  const float small_cull_limit = globals->small_cull_limit;
+  const float screen_factor = mem.Read<float>(kScreenFactor);
+  uint32_t mask[4];
+  LaneMask(ctx, mask);
+
+  mem.Write<uint32_t>(entry + 24, ctx.r6.u32);  // the cell
+
+  // Is a box seen past the occluders?
+  auto query = [&](const V4& lo, const V4& hi) -> uint32_t {
+    const uint32_t sp = ctx.r1.u32;
+    ctx.r1.u32 = sp - 416;  // the original's frame, with the box's corners where it put them
+    mem.WriteV4Aligned(ctx.r1.u32 + 128, lo);
+    mem.WriteV4Aligned(ctx.r1.u32 + 160, hi);
+    ctx.r3.u64 = mem.Read<uint32_t>(scene + kSceneRenderer);
+    ctx.r4.u64 = ctx.r1.u32 + 128;
+    ctx.r5.u64 = ctx.r1.u32 + 160;
+    sub_823B65F0(ctx, base);
+    ctx.r1.u32 = sp;
+    return ctx.r3.u32 != 0;
+  };
+  auto unoccluded = [&]() -> uint32_t {
+    if (!mem.Read<uint32_t>(scene + kSceneOcclusion) || !occlusion_on) return 1;
+    const V4 centre = mem.ReadV4Aligned(centre_va);
+    const uint32_t cube = query(centre - Splat(radius), centre + Splat(radius));
+    // The part's box lies inside the cube, so it can only hide more.
+    if (!cube || !box) return cube;
+    return query(box->lo, box->hi);
+  };
+
+  for (uint32_t view = 0; view < 4; ++view) {
+    const int32_t mode = mem.Read<int32_t>(modes + 4 * view);
+    uint32_t out = 0;
+    if (mode != 0) {
+      bool inside = true;
+      if (mode != 2) {  // mode 2 skips the planes
+        const uint32_t planes = scene + kSceneViews + view * kViewBytes;
+        const V4 point = PlanePoint(mem, mask, mem.ReadV4Aligned(centre_va));
+        inside = SphereInside(mem, point, radius, [&](uint32_t k) { return mem.ReadV4Aligned(planes + 16 * k); });
+        inside = inside && (!box || BoxInside(mem, planes, box->lo, box->hi, point.e[3]));
+      }
+      if (inside && view != 2) {
+        out = 1;  // only view 2 culls small and hidden entries
+      } else if (inside) {
+        // Entries with this flag are never culled for being small.
+        const uint32_t queued = mem.Read<uint32_t>(entry);
+        const bool keep = ((mem.Read<uint32_t>(queued + 84) | mem.Read<uint32_t>(queued + 88)) & 0x400000) != 0;
+        bool small = false;
+        if (!keep && small_cull_on) {
+          const V4 d = mem.ReadV4Aligned(scene + kSceneCamera) - mem.ReadV4Aligned(centre_va);
+          float size = static_cast<float>(double(radius) / double(Dot3(d, d)));
+          size = static_cast<float>(double(size) * double(radius));
+          size = static_cast<float>(double(size) * double(screen_factor));
+          small = size < small_cull_limit;
+        }
+        out = small ? 0 : unoccluded();
+      }
+    }
+    mem.Write<uint32_t>(entry + 4 + 4 * view, out);
+  }
+}
+
 }  // namespace
+
+void TestQueueEntry(PPCContext& ctx, uint8_t* base) { TestEntry(ctx, base, nullptr); }
+
+void QueuePart(PPCContext& ctx, uint8_t* base) {
+  const GuestMem mem{base};
+  const uint32_t builder = ctx.r3.u32, scene = ctx.r4.u32, owner = ctx.r5.u32, holder = ctx.r6.u32;
+  const uint32_t index = ctx.r7.u32, list = ctx.r8.u32;
+
+  const uint32_t part = mem.Read<uint32_t>(mem.Read<uint32_t>(holder + 12) + 4) + index * 64;
+  const V4 box_min = mem.ReadV4Aligned(part), box_max = mem.ReadV4Aligned(part + 16);
+  const uint32_t lod = mem.Read<uint32_t>(part + 56);
+  const V4 centre = (box_min + box_max) * mem.Read<float>(kHalf);
+  const V4 extent = box_max - box_min;
+
+  const uint32_t sp = ctx.r1.u32;
+  ctx.r1.u32 = sp - 272;  // the original's frame: the centre at +96, the extent at +112
+  mem.WriteV4Aligned(ctx.r1.u32 + 96, centre);
+  mem.WriteV4Aligned(ctx.r1.u32 + 112, extent);
+  ctx.r3.u64 = scene;
+  ctx.r4.u64 = ctx.r1.u32 + 112;
+  ctx.r5.u64 = ctx.r1.u32 + 96;
+  sub_823B4BE0(ctx, base);
+  const uint32_t cell = ctx.r3.u32;
+  ctx.r1.u32 = sp;
+
+  const uint32_t record = VisibilityRecord(mem, scene, cell);
+  if (!mem.Read<uint32_t>(record) && !mem.Read<uint32_t>(record + 4) && !mem.Read<uint32_t>(record + 8) &&
+      !mem.Read<uint32_t>(record + 12)) {
+    return;
+  }
+
+  const uint32_t q = AllocQueueNode(mem, mem.Read<uint32_t>(builder));
+  mem.Write<uint32_t>(q, owner);
+  const uint32_t block = mem.Read<uint32_t>(q + 4);
+  for (uint32_t off = 0; off < 64; off += 16) {
+    mem.WriteV4Aligned(block + off, mem.ReadV4Aligned(kIdentity + off));
+  }
+  // Half the diagonal. The guest's root is its reciprocal estimate, which recompiles to 1 / sqrt.
+  const float square = Dot3(extent, extent);
+  const float diagonal = square == 0.0f ? square : square * (1.0f / std::sqrt(square));
+  mem.Write<float>(q + 32, diagonal * mem.Read<float>(kHalf));
+  mem.WriteV4Aligned(q + 16, centre);
+  for (uint32_t off = 0; off < 16; off += 4) mem.Write<uint32_t>(q + 48 + off, mem.Read<uint32_t>(kNodeTail + off));
+  mem.Write<uint32_t>(q + 84, mem.Read<uint32_t>(q + 84) | 0x14000);
+  mem.Write<uint32_t>(q + 88, mem.Read<uint32_t>(q + 88) | 0x14000);
+  mem.Write<uint32_t>(q + 80, lod);
+
+  const uint32_t entry = Enqueue(mem, builder, list, q);
+  ctx.r3.u64 = builder;
+  ctx.r4.u64 = scene;
+  ctx.r5.u64 = entry;
+  ctx.r6.u64 = cell;
+  ctx.r7.u64 = record;
+  ctx.r8.u64 = q + 16;
+  ctx.f1.f64 = mem.Read<float>(q + 32);
+  const Box box{box_min, box_max};
+  TestEntry(ctx, base, &box);
+}
+
+void UpdateObjectViews(PPCContext& ctx, uint8_t* base) {
+  const GuestMem mem{base};
+  const uint32_t object = ctx.r3.u32;
+  const uint32_t sp = ctx.r1.u32;
+  ctx.r1.u32 = sp - 160;  // the original's frame: the sphere's radius at +80, its centre at +96
+  const uint32_t radius_va = ctx.r1.u32 + 80, centre_va = ctx.r1.u32 + 96;
+  ctx.r4.u64 = centre_va;
+  ctx.r5.u64 = radius_va;
+  sub_8224B228(ctx, base);
+
+  const float radius = mem.Read<float>(radius_va);
+  uint32_t mask[4];
+  LaneMask(ctx, mask);
+  const V4 point = PlanePoint(mem, mask, mem.ReadV4Aligned(centre_va));
+  uint32_t seen = 0;
+  for (uint32_t view = 0; view < 2; ++view) {
+    if (!mem.Read<uint32_t>(kObjectViews + 16 + 4 * view)) continue;
+    const uint32_t planes = kObjectViews + 24 + view * 168 + 72;
+    const bool inside = SphereInside(mem, point, radius, [&](uint32_t k) {
+      V4 plane = mem.ReadV4(planes + 16 * k);
+      plane.e[3] = -plane.e[3];
+      return plane;
+    });
+    if (inside) seen |= 1u << view;
+  }
+  mem.Write<uint32_t>(object + 480, seen);
+  ctx.r1.u32 = sp;
+
+  // The object's pending time (+524), if any, less what has passed since its own clock (+520) last read.
+  const float pending = mem.Read<float>(object + 524);
+  const float zero = mem.Read<float>(kZFloor);
+  if (pending == zero) return;
+  const float now = mem.Read<float>(mem.Read<uint32_t>(object + 76) + 2868);
+  const float passed = now - mem.Read<float>(object + 520);
+  mem.Write<float>(object + 520, now);
+  const float left = pending - passed;
+  mem.Write<float>(object + 524, -left >= 0.0f ? zero : left);
+}
+
 }  // namespace renut::visibility
 
 // BOOL sub_823B65F0(renderer, const float4* box_min, const float4* box_max).
@@ -586,10 +803,8 @@ REX_HOOK_RAW(sub_823AC218) {
       .rows = {PairToV4(ctx.r7.u64, ctx.r8.u64), PairToV4(ctx.r9.u64, ctx.r10.u64),
                mem.ReadV4Aligned(ctx.r1.u32 + 80), mem.ReadV4Aligned(ctx.r1.u32 + 96)},
   };
-  for (int i = 0; i < 4; ++i) {
-    args.select_mask[i] = ctx.v67.u32[3 - i];  // host lanes are guest elements reversed
-    args.cell_floor.e[i] = ctx.v77.f32[3 - i];
-  }
+  LaneMask(ctx, args.select_mask);
+  for (int i = 0; i < 4; ++i) args.cell_floor.e[i] = ctx.v77.f32[3 - i];
 
   GridWalker(mem, args).Walk(ctx.r5.u32);
 }

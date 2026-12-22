@@ -369,6 +369,9 @@ bool Handle_D3D_GetMipTailLevelOffsetCoords(PPCContext& ctx, uint8_t* base);
 bool Handle_D3D_FindTextureSize(PPCContext& ctx, uint8_t* base);
 bool Handle_D3D_SetTextureHeader(PPCContext& ctx, uint8_t* base);
 bool Handle_D3D_InitializePresentationParameters(PPCContext& ctx, uint8_t* base);
+bool Handle_Visibility_UpdateObjectViews(PPCContext& ctx, uint8_t* base);
+bool Handle_Visibility_TestQueueEntry(PPCContext& ctx, uint8_t* base);
+bool Handle_Visibility_QueuePart(PPCContext& ctx, uint8_t* base);
 }  // namespace renut::d3d::port
 
 namespace renut::d3d {
@@ -830,6 +833,9 @@ void Report() {
     case kD3D_FindTextureSize: return renut::d3d::port::Handle_D3D_FindTextureSize(ctx, base);
     case kD3D_SetTextureHeader: return renut::d3d::port::Handle_D3D_SetTextureHeader(ctx, base);
     case kD3D_InitializePresentationParameters: return renut::d3d::port::Handle_D3D_InitializePresentationParameters(ctx, base);
+    case kVisibility_UpdateObjectViews: return renut::d3d::port::Handle_Visibility_UpdateObjectViews(ctx, base);
+    case kVisibility_TestQueueEntry: return renut::d3d::port::Handle_Visibility_TestQueueEntry(ctx, base);
+    case kVisibility_QueuePart: return renut::d3d::port::Handle_Visibility_QueuePart(ctx, base);
     default: return false;
   }
 }
