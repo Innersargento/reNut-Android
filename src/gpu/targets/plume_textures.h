@@ -44,7 +44,8 @@ bool DecodeTextureLevel(const rex::xenos::TextureFetch& fetch,
 // very blocks of a BC format a desktop-class GPU samples (Adreno does; Mali does
 // not): DXT1 = BC1, DXT2/3 = BC2, DXT4/5 = BC3, DXT5A = BC4, DXN = BC5. Those
 // textures can be uploaded as they are, a quarter to an eighth of the RGBA8 the
-// decoder makes, with the fetch constant's swizzle in the view instead.
+// decoder makes, with the fetch constant's swizzle in the view instead. CTX1 has
+// no twin: its blocks are encoded again, as BC5.
 enum class BcKind : uint8_t { kNone = 0, kBC1, kBC2, kBC3, kBC4, kBC5 };
 BcKind BcKindFor(rex::xenos::TextureFormat format);
 // Bytes of one 4x4 block of the host format (8 for BC1/BC4, 16 for the others).

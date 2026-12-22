@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 #include <rex/xenos/texture.h>
@@ -113,6 +114,45 @@ void DecodeExplicitAlpha(const uint8_t* b, Texel out[16], int component) {
   for (int t = 0; t < 16; ++t) {
     uint32_t nibble = (b[t / 2] >> ((t & 1) * 4)) & 0xF;
     out[t].c[component] = uint8_t(nibble * 17);
+  }
+}
+
+// 16 values (row-major) as a BC4 block whose eight levels run from `lo` to `hi`; each value takes the nearest.
+void EncodeBc4(const uint8_t values[16], uint8_t lo, uint8_t hi, uint8_t out[8]) {
+  // a0 > a1 selects the eight-level mode. A flat block (lo == hi) is in the other one, where index 0 is a0.
+  uint8_t palette[8] = {hi, lo};
+  for (int i = 1; i < 7; ++i) palette[i + 1] = uint8_t(((7 - i) * hi + i * lo + 3) / 7);
+  uint64_t indices = 0;
+  for (int t = 0; hi > lo && t < 16; ++t) {
+    int best = 0;
+    for (int i = 1; i < 8; ++i) {
+      if (std::abs(values[t] - palette[i]) < std::abs(values[t] - palette[best])) best = i;
+    }
+    indices |= uint64_t(best) << (3 * t);
+  }
+  out[0] = hi;
+  out[1] = lo;
+  for (int i = 0; i < 6; ++i) out[2 + i] = uint8_t(indices >> (8 * i));
+}
+
+// A CTX1 block (two 8:8 end points, R in the high byte, and 2-bit indices) as BC5.
+void Ctx1ToBc5(const uint8_t* in, uint8_t out[16]) {
+  const uint32_t indices = uint32_t(in[4]) | uint32_t(in[5]) << 8 | uint32_t(in[6]) << 16 | uint32_t(in[7]) << 24;
+  for (int channel = 0; channel < 2; ++channel) {
+    const int e0 = in[1 - channel], e1 = in[3 - channel];
+    const int levels[4] = {e0, e1, (2 * e0 + e1) / 3, (e0 + 2 * e1) / 3};
+    uint8_t values[16];
+    for (int t = 0; t < 16; ++t) values[t] = uint8_t(levels[(indices >> (2 * t)) & 3]);
+    // CTX1's four levels are thirds, BC4's are sevenths: levels 0, 2, 4 and 6 of a range 7/6 as wide fall on
+    // them. It reaches past one end or the other; a range too wide for either keeps its own end points.
+    int lo = std::min(e0, e1), hi = std::max(e0, e1);
+    const int wide = ((hi - lo) * 7 + 3) / 6;
+    if (lo + wide <= 255) {
+      hi = lo + wide;
+    } else if (hi - wide >= 0) {
+      lo = hi - wide;
+    }
+    EncodeBc4(values, uint8_t(lo), uint8_t(hi), out + 8 * channel);
   }
 }
 
@@ -348,11 +388,34 @@ BcKind BcKindFor(TextureFormat format) {
     case TextureFormat::k_DXT5A:
       return BcKind::kBC4;
     case TextureFormat::k_DXN:
+    case TextureFormat::k_CTX1:
       return BcKind::kBC5;
     default:
       return BcKind::kNone;
   }
 }
+
+namespace {
+
+// Bytes of one of the guest's blocks, for a format that goes up as `kind`.
+uint32_t GuestBlockBytes(TextureFormat format, BcKind kind) {
+  return format == TextureFormat::k_CTX1 ? 8 : BcBlockBytes(kind);
+}
+
+// The guest's block at `in` into the host block of its BcKind at `out`: byte-swapped, and encoded again for CTX1,
+// which has no BC twin.
+void HostBlock(const xenos::TextureFetch& fetch, const uint8_t* in, uint32_t bytes, uint8_t* out) {
+  uint8_t block[16];
+  std::memcpy(block, in, bytes);
+  SwapBlock(block, bytes, fetch.endianness);
+  if (fetch.format == TextureFormat::k_CTX1) {
+    Ctx1ToBc5(block, out);
+  } else {
+    std::memcpy(out, block, bytes);
+  }
+}
+
+}  // namespace
 
 uint32_t BcBlockBytes(BcKind kind) {
   switch (kind) {
@@ -371,24 +434,23 @@ bool CopyTexture2DBlocks(const xenos::TextureFetch& fetch, const uint8_t* data,
   const auto* info = rex::xenos::FormatInfo::Get(fetch.format);
   const BcKind kind = BcKindFor(fetch.format);
   if (!info || !data || kind == BcKind::kNone) return false;
-  const uint32_t bpb = info->GetBytesPerBlock();
-  if (bpb != BcBlockBytes(kind) || info->block_width != 4 || info->block_height != 4) return false;
+  const uint32_t bpb = info->GetBytesPerBlock(), host_bytes = BcBlockBytes(kind);
+  if (bpb != GuestBlockBytes(fetch.format, kind) || info->block_width != 4 || info->block_height != 4) return false;
   const uint32_t width = fetch.size_2d.width + 1, height = fetch.size_2d.height + 1;
   // The addressing of DecodeTexture2D, block for block.
   const uint32_t pitch_blocks = (fetch.pitch * 32 + 3) / 4;
   const uint32_t blocks_x = (width + 3) / 4, blocks_y = (height + 3) / 4;
   const uint32_t row_bytes = (pitch_blocks * bpb + 255) & ~255u;
   const uint32_t bpb_log2 = Log2(bpb);
-  blocks.resize(size_t(blocks_x) * blocks_y * bpb);
+  blocks.resize(size_t(blocks_x) * blocks_y * host_bytes);
   uint8_t* out = blocks.data();
   for (uint32_t by = 0; by < blocks_y; ++by) {
-    for (uint32_t bx = 0; bx < blocks_x; ++bx, out += bpb) {
+    for (uint32_t bx = 0; bx < blocks_x; ++bx, out += host_bytes) {
       const size_t offset = fetch.tiled
                                 ? size_t(rex::xenos::GetTiledOffset2D(
                                       int32_t(bx), int32_t(by), pitch_blocks, bpb_log2))
                                 : size_t(by) * row_bytes + size_t(bx) * bpb;
-      std::memcpy(out, data + offset, bpb);
-      SwapBlock(out, bpb, fetch.endianness);
+      HostBlock(fetch, data + offset, bpb, out);
     }
   }
   return true;
@@ -399,8 +461,8 @@ bool CopyTextureLevelBlocks(const xenos::TextureFetch& fetch, const TextureLevel
   const auto* info = rex::xenos::FormatInfo::Get(fetch.format);
   const BcKind kind = BcKindFor(fetch.format);
   if (!info || !data || kind == BcKind::kNone) return false;
-  const uint32_t bpb = info->GetBytesPerBlock();
-  if (bpb != BcBlockBytes(kind) || info->block_width != 4 || info->block_height != 4) return false;
+  const uint32_t bpb = info->GetBytesPerBlock(), host_bytes = BcBlockBytes(kind);
+  if (bpb != GuestBlockBytes(fetch.format, kind) || info->block_width != 4 || info->block_height != 4) return false;
   if (level.extent == 0 || level.row_pitch == 0) return false;
   const size_t slice_offset = size_t(slice) * level.slice_stride;
   if (slice_offset >= level.extent) return false;
@@ -409,18 +471,17 @@ bool CopyTextureLevelBlocks(const xenos::TextureFetch& fetch, const TextureLevel
   const uint32_t pitch_blocks = level.row_pitch / bpb;
   const uint32_t blocks_x = (level.width + 3) / 4, blocks_y = (level.height + 3) / 4;
   const uint32_t bpb_log2 = Log2(bpb);
-  blocks.resize(size_t(blocks_x) * blocks_y * bpb);
+  blocks.resize(size_t(blocks_x) * blocks_y * host_bytes);
   uint8_t* out = blocks.data();
   for (uint32_t by = 0; by < blocks_y; ++by) {
-    for (uint32_t bx = 0; bx < blocks_x; ++bx, out += bpb) {
+    for (uint32_t bx = 0; bx < blocks_x; ++bx, out += host_bytes) {
       const uint32_t x_block = bx + level.x_blocks, y_block = by + level.y_blocks;
       const size_t offset = fetch.tiled
                                 ? size_t(rex::xenos::GetTiledOffset2D(
                                       int32_t(x_block), int32_t(y_block), pitch_blocks, bpb_log2))
                                 : size_t(y_block) * level.row_pitch + size_t(x_block) * bpb;
       if (offset + bpb > extent) return false;
-      std::memcpy(out, data + offset, bpb);
-      SwapBlock(out, bpb, fetch.endianness);
+      HostBlock(fetch, data + offset, bpb, out);
     }
   }
   return true;
