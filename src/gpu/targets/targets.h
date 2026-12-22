@@ -73,7 +73,14 @@ struct Targets {
   void EvictIdleTextures();
   void StartList();
   void Flush();
-  void Transition(RenderTexture* texture, RenderTextureLayout& current, RenderTextureLayout layout);
+  // `rendered`: the image is a render target or a resolve, not an uploaded texture. On ARM's driver only fragment
+  // work then waits for it (see FragmentTransition); a vertex shader that samples it calls VertexRead first.
+  void Transition(RenderTexture* texture, RenderTextureLayout& current, RenderTextureLayout layout,
+                  bool rendered = false);
+  bool FragmentTransition(RenderTexture* texture, RenderTextureLayout layout);
+  void VertexRead(const RenderTexture* texture);
+  // The images in SHADER_READ that vertex work was not made to wait for.
+  std::unordered_set<const RenderTexture*> fragment_only_;
   RenderFramebuffer* GetFramebuffer(const std::array<Target*, 4>& colors, uint32_t color_count,
                                     Target* depth);
   void SetFramebuffer(RenderFramebuffer* framebuffer);

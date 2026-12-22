@@ -262,7 +262,7 @@ bool Resolve::ExecuteResolve(const ResolveCopy& copy, const ResolveSurfaces& sur
       if (backend.swap.snap_address_ && !dest.alias && surfaces.object_base == backend.swap.snap_address_ && ++backend.swap.snap_seen_ == backend.swap.snap_ordinal_) {
         SnapshotResolved(dest);
       }
-      backend.targets.Transition(dest.texture.get(), dest.layout, RenderTextureLayout::SHADER_READ);
+      backend.targets.Transition(dest.texture.get(), dest.layout, RenderTextureLayout::SHADER_READ, true);
       if (dest.descriptor) {
         backend.targets.SetTexture2D(dest.descriptor, dest.texture.get());
       }
@@ -603,12 +603,12 @@ void Resolve::SnapshotResolved(Resolved& dest) {
 // use transitions back, and a layout transition preserves the contents.
 void Resolve::FlushImagesForNextFrame() {
   for (auto& [key, target] : backend.targets.targets_) {
-    if (target.texture) backend.targets.Transition(target.texture.get(), target.layout, RenderTextureLayout::SHADER_READ);
+    if (target.texture) backend.targets.Transition(target.texture.get(), target.layout, RenderTextureLayout::SHADER_READ, true);
   }
   for (auto& [key, r] : backend.targets.resolved_) {
-    if (r.texture) backend.targets.Transition(r.texture.get(), r.layout, RenderTextureLayout::SHADER_READ);
-    if (r.fitted) backend.targets.Transition(r.fitted.get(), r.fitted_layout, RenderTextureLayout::SHADER_READ);
-    if (r.spare.texture) backend.targets.Transition(r.spare.texture.get(), r.spare.layout, RenderTextureLayout::SHADER_READ);
+    if (r.texture) backend.targets.Transition(r.texture.get(), r.layout, RenderTextureLayout::SHADER_READ, true);
+    if (r.fitted) backend.targets.Transition(r.fitted.get(), r.fitted_layout, RenderTextureLayout::SHADER_READ, true);
+    if (r.spare.texture) backend.targets.Transition(r.spare.texture.get(), r.spare.layout, RenderTextureLayout::SHADER_READ, true);
   }
 }
 

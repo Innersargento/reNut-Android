@@ -279,7 +279,8 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     }
     return shader->texture_mask;
   };
-  uint32_t used_slots = slots_of(vs) | slots_of(ps);
+  const uint32_t vertex_slots = slots_of(vs);
+  uint32_t used_slots = vertex_slots | slots_of(ps);
   // Drawn smaller for the upscaler: the textures sampled as at the target's resolution (Targets::scene_mip_bias_).
   const Target* drawn = color_count ? colors[0] : depth;
   const int32_t mip_bias = drawn && drawn->upscale_scene ? backend.targets.scene_mip_bias_ : 0;
@@ -344,13 +345,17 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
           if (view || depth_view) texture_descriptor[slot] = view;
         }
       } else {
-        backend.targets.Transition(r.texture.get(), r.layout, RenderTextureLayout::SHADER_READ);
+        backend.targets.Transition(r.texture.get(), r.layout, RenderTextureLayout::SHADER_READ, true);
         texture_descriptor[slot] = depth_view ? backend.targets.SwizzledResolved(r, false, swizzle, stencil_first) : r.descriptor;
         if (color_view) {
           if (const uint32_t view = backend.targets.SwizzledResolved(r, false, swizzle, stencil_first, true)) {
             texture_descriptor[slot] = view;
           }
         }
+      }
+      if ((vertex_slots >> slot) & 1) {
+        backend.targets.VertexRead(r.texture.get());
+        backend.targets.VertexRead(r.fitted.get());
       }
     } else if (fetch.dimension == xenos::DataDimension::k2DOrStacked) {
       backend.textures.fetch_slot_ = int(slot);

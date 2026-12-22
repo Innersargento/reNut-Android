@@ -6,6 +6,12 @@
 
 namespace renut::gpu {
 
+namespace {
+constexpr VkPipelineStageFlags kFragmentStages =
+    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+    VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+}  // namespace
+
 // Moves to the next frame in flight and opens its command list. Waiting here,
 // rather than after the submission that ended the last frame, is what lets the
 // GPU run a frame while this one is recorded.
@@ -202,8 +208,21 @@ void Targets::StartList() {
   VkMemoryBarrier barrier = {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
   barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
   barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-  vkCmdPipelineBarrier(static_cast<VulkanCommandList*>(backend.recorder.L())->vk,
-                       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1,
+  const VkCommandBuffer commands = static_cast<VulkanCommandList*>(backend.recorder.L())->vk;
+  if (PlumeArmDriver() && !backend.swap.writeback_) {
+    // A Mali runs a frame's vertex work while the fragment work of the one before still draws, unless a barrier
+    // says otherwise. Only the fragment work waits for the whole last frame. What the vertex work shares with
+    // that frame is the exported ranges (Streams::ExportBarrier orders the copies into them); the images copies
+    // and compute use have barriers of their own, as every frame leaves them in SHADER_READ
+    // (Resolve::FlushImagesForNextFrame).
+    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, kFragmentStages, 0, 1, &barrier, 0, nullptr, 0,
+                         nullptr);
+    const VkPipelineStageFlags vertex = VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT;
+    vkCmdPipelineBarrier(commands, vertex, vertex | VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         0, 1, &barrier, 0, nullptr, 0, nullptr);
+    return;
+  }
+  vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1,
                        &barrier, 0, nullptr, 0, nullptr);
 }
 
@@ -222,14 +241,80 @@ void Targets::Flush() {
   StartList();
 }
 
+// Plume's graphics barrier makes the vertex work after it wait too, so on a tiler every pass that samples a
+// target waited for the whole pass that drew it before its own vertices could start. Only fragment work reads
+// or writes these images (VertexRead covers the shaders that do otherwise). False: Plume's barrier is to be used.
+bool Targets::FragmentTransition(RenderTexture* texture, RenderTextureLayout layout) {
+  auto image_layout = [](RenderTextureLayout of) {
+    switch (of) {
+      case RenderTextureLayout::UNKNOWN: return VK_IMAGE_LAYOUT_UNDEFINED;
+      case RenderTextureLayout::GENERAL: return VK_IMAGE_LAYOUT_GENERAL;
+      case RenderTextureLayout::SHADER_READ: return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+      case RenderTextureLayout::COLOR_WRITE: return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+      case RenderTextureLayout::DEPTH_WRITE: return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+      case RenderTextureLayout::COPY_SOURCE: return VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+      case RenderTextureLayout::COPY_DEST: return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+      default: return VK_IMAGE_LAYOUT_MAX_ENUM;
+    }
+  };
+  auto* image = static_cast<VulkanTexture*>(texture);
+  VkImageMemoryBarrier barrier = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  barrier.oldLayout = image_layout(image->textureLayout);
+  barrier.newLayout = image_layout(layout);
+  if (barrier.oldLayout == VK_IMAGE_LAYOUT_MAX_ENUM || barrier.newLayout == VK_IMAGE_LAYOUT_MAX_ENUM) return false;
+  VkPipelineStageFlags from = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+  // The vertex stage for one that sampled the image before this write.
+  if (image->barrierStages & RenderBarrierStage::GRAPHICS) from |= kFragmentStages | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT;
+  if (image->barrierStages & RenderBarrierStage::COMPUTE) from |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+  if (image->barrierStages & RenderBarrierStage::COPY) from |= VK_PIPELINE_STAGE_TRANSFER_BIT;
+  barrier.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+  barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+  barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  barrier.image = image->vk;
+  VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+  if (image->desc.flags & RenderTextureFlag::DEPTH_TARGET) {
+    aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+    if (RenderFormatIsStencil(image->desc.format)) aspect |= VK_IMAGE_ASPECT_STENCIL_BIT;
+  }
+  barrier.subresourceRange = {aspect, 0, image->desc.mipLevels, 0, image->desc.arraySize};
+  auto* commands = static_cast<VulkanCommandList*>(backend.recorder.L());
+  commands->endActiveRenderPass();
+  vkCmdPipelineBarrier(commands->vk, from, kFragmentStages, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+  // What Plume's own barriers go by.
+  image->textureLayout = layout;
+  image->barrierStages = RenderBarrierStage::GRAPHICS;
+  if (layout == RenderTextureLayout::SHADER_READ) fragment_only_.insert(texture);
+  return true;
+}
+
+// Before a draw whose vertex shader samples the image: its vertices wait for what FragmentTransition left out.
+void Targets::VertexRead(const RenderTexture* texture) {
+  if (!texture || !fragment_only_.contains(texture)) return;
+  auto* commands = static_cast<VulkanCommandList*>(backend.recorder.L());
+  commands->endActiveRenderPass();
+  VkMemoryBarrier barrier = {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+  barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+  barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+  vkCmdPipelineBarrier(commands->vk, kFragmentStages, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT, 0, 1, &barrier, 0, nullptr,
+                       0, nullptr);
+  bound_framebuffer_ = nullptr;
+  fragment_only_.clear();
+}
+
 void Targets::Transition(RenderTexture* texture, RenderTextureLayout& current,
-                                       RenderTextureLayout layout) {
+                                       RenderTextureLayout layout, bool rendered) {
   if (current == layout) return;
+  fragment_only_.erase(texture);
+  const bool fragment_only = PlumeArmDriver() && (layout == RenderTextureLayout::COLOR_WRITE ||
+                                                 layout == RenderTextureLayout::DEPTH_WRITE ||
+                                                 (rendered && layout == RenderTextureLayout::SHADER_READ));
   RenderBarrierStages stages = (layout == RenderTextureLayout::COPY_SOURCE ||
                                 layout == RenderTextureLayout::COPY_DEST)
                                    ? RenderBarrierStage::COPY
                                    : RenderBarrierStage::GRAPHICS;
-  backend.recorder.L()->barriers(stages, RenderTextureBarrier(texture, layout));
+  if (!fragment_only || !FragmentTransition(texture, layout)) {
+    backend.recorder.L()->barriers(stages, RenderTextureBarrier(texture, layout));
+  }
   ++backend.stats_.barriers;
   current = layout;
   // A barrier ends the render pass, so every layout change made while one is
@@ -326,7 +411,7 @@ uint32_t Targets::FittedResolved(Resolved& r, uint32_t width, uint32_t height) {
     }
     r.fitted_generation = r.generation;
   }
-  Transition(r.fitted.get(), r.fitted_layout, RenderTextureLayout::SHADER_READ);
+  Transition(r.fitted.get(), r.fitted_layout, RenderTextureLayout::SHADER_READ, true);
   return r.fitted_descriptor;
 }
 
