@@ -1,6 +1,6 @@
-// Native implementations of the game's visibility pass hooks:
-//   - sub_823B65F0: software-occlusion box test against the 192x96 depth buffer (24x12 tiles of 8x8)
-//   - sub_823AC218: visibility grid walk, cell lookup, render-queue allocation, and frustum culling
+// Native implementations of the game's visibility pass hooks (named in config/renut_gpu_hooks.toml):
+//   - Visibility_TestOcclusionBox: software-occlusion box test against the 192x96 depth buffer (24x12 tiles of 8x8)
+//   - Visibility_WalkGrid: visibility grid walk, cell lookup, render-queue allocation, and frustum culling
 //   - Visibility_TestQueueEntry: frustum, small-object and occlusion tests of one render-queue entry
 //   - Visibility_UpdateObjectViews: the views that see a loose object's sphere
 //   - Visibility_QueuePart: render-queue entry of one part of a model
@@ -17,9 +17,9 @@
 #include "guest/guest_mem.h"
 #include "guest/visibility.h"
 
-REX_EXTERN(sub_823B4BE0);  // the grid cell that holds a box
-REX_EXTERN(sub_823B65F0);  // the occlusion box test, hooked below
-REX_EXTERN(sub_8224B228);  // a loose object's bounding sphere
+REX_EXTERN(Visibility_FindGridCell);  // the grid cell that holds a box
+REX_EXTERN(Visibility_TestOcclusionBox);  // the occlusion box test, hooked below
+REX_EXTERN(Visibility_GetObjectSphere);  // a loose object's bounding sphere
 
 namespace renut::visibility {
 namespace {
@@ -51,8 +51,8 @@ constexpr uint32_t kScreenFactor = 0x82000AE0;
 constexpr uint32_t kGlobals = 0x82E5E2D4;        // +4 occlusion on, +12 small-object cull on, +16 limit
 constexpr uint32_t kNoCellRecord = 0x82E5E660;
 constexpr uint32_t kNodeTail = 0x8212B830;
-constexpr uint32_t kFrustumSelect = 0x8212B610;  // sub_823AC958 v126
-constexpr uint32_t kFrustumBase = 0x82FAE330;    // sub_823AC958 v127
+constexpr uint32_t kFrustumSelect = 0x8212B610;  // Visibility_TestQueueEntryBox v126
+constexpr uint32_t kFrustumBase = 0x82FAE330;    // Visibility_TestQueueEntryBox v127
 // The two views loose objects are tested against: a flag word each at +16, then 168 bytes a view from +24,
 // its six planes (a, b, c, d) from +72.
 constexpr uint32_t kObjectViews = 0x82FAB198;
@@ -63,7 +63,7 @@ constexpr int kBufferWidth = 192;
 constexpr int kBufferHeight = 96;
 constexpr int kTilesX = kBufferWidth / 8;
 constexpr int kTilesY = kBufferHeight / 8;
-constexpr uint32_t kTileBytes = 8 + 8 * 8 * 4;  // farthest, nearest, then 8x8 depths
+constexpr uint32_t kTileBytes = 8 + 8 * 8 * 4;  // nearest, farthest, then 8x8 depths
 
 constexpr uint32_t kRendererRows = 128;
 constexpr uint32_t kRendererCamera = 192;
@@ -126,7 +126,7 @@ int32_t Fctiwz(double d) {
 bool ProjectionReady(GuestMem mem) { return (mem.Read<uint32_t>(kProjectFlags) & 3) == 3; }
 
 // ---------------------------------------------------------------------------
-// Software occlusion box test (sub_823B65F0)
+// Software occlusion box test (Visibility_TestOcclusionBox)
 // ---------------------------------------------------------------------------
 
 struct ProjectParams {
@@ -188,17 +188,17 @@ uint32_t TestBuffer(GuestMem mem, uint32_t renderer, const V4& lo, const V4& hi,
   for (int ty = ty0; ty <= ty1; ++ty) {
     for (int tx = tx0; tx <= tx1; ++tx) {
       const uint32_t tile = tiles + uint32_t(ty * kTilesX + tx) * kTileBytes;
-      if (mem.Read<uint32_t>(tile) >= z) return 1;      // tile farthest depth
-      if (mem.Read<uint32_t>(tile + 4) < z) continue;   // tile nearest depth
+      if (mem.Read<uint32_t>(tile) >= z) return 1;      // the whole tile is behind the box
+      if (mem.Read<uint32_t>(tile + 4) < z) continue;   // the whole tile hides it
 
       const int px0 = std::clamp(x0 - tx * 8, 0, 8);
       const int px1 = std::clamp(x1 - tx * 8, 0, 8);
       const int py0 = std::clamp(y0 - ty * 8, 0, 8);
       const int py1 = std::clamp(y1 - ty * 8, 0, 8);
-      // Matches the original's row scan (starts at column 0 for px1 - px0 pixels).
+      // The original scans px1 - px0 pixels from the tile's column 0; the box's own columns are tested here.
       for (int py = py0; py < py1; ++py) {
         const uint32_t row = tile + 8 + uint32_t(py) * 32;
-        for (int px = 0; px < px1 - px0; ++px) {
+        for (int px = px0; px < px1; ++px) {
           if (mem.Read<uint32_t>(row + uint32_t(px) * 4) >= z) return 1;
         }
       }
@@ -316,7 +316,7 @@ void LaneMask(const PPCContext& ctx, uint32_t (&mask)[4]) {
 }
 
 // ---------------------------------------------------------------------------
-// Visibility grid walk & frustum test (sub_823AC218)
+// Visibility grid walk & frustum test (Visibility_WalkGrid)
 // ---------------------------------------------------------------------------
 
 struct WalkArgs {
@@ -348,7 +348,7 @@ uint32_t AllocBlock(GuestMem mem, uint32_t pool) {
   return pool + ((n + 12288) << 6);
 }
 
-// A cleared queue node with its first block (sub_8224B5C0).
+// A cleared queue node with its first block (Visibility_AllocQueueNode).
 uint32_t AllocQueueNode(GuestMem mem, uint32_t pool) {
   const uint32_t n = mem.Read<uint32_t>(pool + kPoolNodes);
   mem.Write<uint32_t>(pool + kPoolNodes, n + 1);
@@ -626,7 +626,7 @@ void TestEntry(PPCContext& ctx, uint8_t* base, const Box* box) {
     ctx.r3.u64 = mem.Read<uint32_t>(scene + kSceneRenderer);
     ctx.r4.u64 = ctx.r1.u32 + 128;
     ctx.r5.u64 = ctx.r1.u32 + 160;
-    sub_823B65F0(ctx, base);
+    Visibility_TestOcclusionBox(ctx, base);
     ctx.r1.u32 = sp;
     return ctx.r3.u32 != 0;
   };
@@ -693,7 +693,7 @@ void QueuePart(PPCContext& ctx, uint8_t* base) {
   ctx.r3.u64 = scene;
   ctx.r4.u64 = ctx.r1.u32 + 112;
   ctx.r5.u64 = ctx.r1.u32 + 96;
-  sub_823B4BE0(ctx, base);
+  Visibility_FindGridCell(ctx, base);
   const uint32_t cell = ctx.r3.u32;
   ctx.r1.u32 = sp;
 
@@ -739,7 +739,7 @@ void UpdateObjectViews(PPCContext& ctx, uint8_t* base) {
   const uint32_t radius_va = ctx.r1.u32 + 80, centre_va = ctx.r1.u32 + 96;
   ctx.r4.u64 = centre_va;
   ctx.r5.u64 = radius_va;
-  sub_8224B228(ctx, base);
+  Visibility_GetObjectSphere(ctx, base);
 
   const float radius = mem.Read<float>(radius_va);
   uint32_t mask[4];
@@ -772,26 +772,26 @@ void UpdateObjectViews(PPCContext& ctx, uint8_t* base) {
 
 }  // namespace renut::visibility
 
-// BOOL sub_823B65F0(renderer, const float4* box_min, const float4* box_max).
-extern "C" void __imp__sub_823B65F0(PPCContext& __restrict, uint8_t*);
-REX_HOOK_RAW(sub_823B65F0) {
+// BOOL Visibility_TestOcclusionBox(renderer, const float4* box_min, const float4* box_max).
+extern "C" void __imp__Visibility_TestOcclusionBox(PPCContext& __restrict, uint8_t*);
+REX_HOOK_RAW(Visibility_TestOcclusionBox) {
   using namespace renut::visibility;
   const GuestMem mem{base};
   uint32_t visible = 0;
   if (!QueryBox(mem, ctx.r3.u32, mem.ReadV4Aligned(ctx.r4.u32), mem.ReadV4Aligned(ctx.r5.u32), visible)) {
-    __imp__sub_823B65F0(ctx, base);
+    __imp__Visibility_TestOcclusionBox(ctx, base);
     return;
   }
   ctx.r3.u64 = visible;
 }
 
-// void sub_823AC218(builder, scene, node, list, row0 r7:r8, row1 r9:r10; stack: row2, row3, level).
-extern "C" void __imp__sub_823AC218(PPCContext& __restrict, uint8_t*);
-REX_HOOK_RAW(sub_823AC218) {
+// void Visibility_WalkGrid(builder, scene, node, list, row0 r7:r8, row1 r9:r10; stack: row2, row3, level).
+extern "C" void __imp__Visibility_WalkGrid(PPCContext& __restrict, uint8_t*);
+REX_HOOK_RAW(Visibility_WalkGrid) {
   using namespace renut::visibility;
   const GuestMem mem{base};
   if (!ProjectionReady(mem)) {
-    __imp__sub_823AC218(ctx, base);
+    __imp__Visibility_WalkGrid(ctx, base);
     return;
   }
 

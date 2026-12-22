@@ -408,3 +408,13 @@
 0x8224B030 = {name = "Visibility_UpdateObjectViews"}
 0x823ABEF0 = {name = "Visibility_QueuePart"}
 0x823ACB10 = {name = "Visibility_TestQueueEntry"}
+
+# Hooked in guest/visibility.cpp itself, past the dispatch: they run too often for it.
+0x823AC218 = {name = "Visibility_WalkGrid"}
+0x823B65F0 = {name = "Visibility_TestOcclusionBox"}
+
+# Not hooked: what the visibility tests call, or were ported from.
+0x8224B228 = {name = "Visibility_GetObjectSphere"}
+0x8224B5C0 = {name = "Visibility_AllocQueueNode"}
+0x823AC958 = {name = "Visibility_TestQueueEntryBox"}
+0x823B4BE0 = {name = "Visibility_FindGridCell"}
