@@ -19,8 +19,8 @@ android {
             arguments '-DANDROID_STL=c++_shared', '-DCMAKE_JOB_POOLS=compile_pool=4', '-DCMAKE_JOB_POOL_COMPILE=compile_pool'
             // Only what the app loads: the runtime (which pulls in the SDK modules it links) and the
             // libadrenotools hooks it dlopens. The SDK's CMake always adds its SDL3 driver modules
-            // (rexapu-sdl3, rexhid-sdl3, rexui-sdl3) and with them SDL3, which the app never selects
-            // (its drivers are android, aaudio and touch), so they are left unbuilt and out of the APK.
+            // (rexapu-sdl3, rexhid-sdl3, rexui-sdl3), which the app never selects (its drivers are android,
+            // aaudio and touch), so they are left unbuilt; SDL3 itself is not configured (CMakeLists.txt).
             targets 'renut_runtime', 'hook_impl', 'main_hook', 'file_redirect_hook', 'gsl_alloc_hook'
         } }
     }

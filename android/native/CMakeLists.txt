@@ -7,7 +7,7 @@ get_filename_component(RENUT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 # The code reNut itself writes: src/.
 set(RENUT_SRC "${RENUT_ROOT}/src")
 set(RENUT_ANDROID "${RENUT_SRC}/platform")
-# The SDK is the git submodule thirdparty/rexglue-sdk (tag v0.15.0) exactly as
+# The SDK is the git submodule thirdparty/rexglue-sdk (tag v0.16.1) exactly as
 # released: nothing under thirdparty/ is edited, patched or copied. Its modules are shared
 # libraries; what the app adds is its own drivers (src/platform) and the title's code.
 set(REXGLUE_ROOT "${RENUT_ROOT}/thirdparty/rexglue-sdk")
@@ -47,13 +47,13 @@ include("${REXGLUE_ROOT}/cmake/rexglue_physical_offset.cmake")
 rexglue_cpu_flags(REXGLUE_CPU_FLAGS)
 add_compile_options(${REXGLUE_CPU_FLAGS})
 set(REXGLUE_DERIVED_MAJOR 0)
-set(REXGLUE_DERIVED_MINOR 15)
-set(REXGLUE_DERIVED_PATCH 0)
+set(REXGLUE_DERIVED_MINOR 16)
+set(REXGLUE_DERIVED_PATCH 1)
 set(REXGLUE_DERIVED_TWEAK 0)
-set(REXGLUE_FULL_VERSION "0.15.0-renut-android")
+set(REXGLUE_FULL_VERSION "0.16.1-renut-android")
 set(REXGLUE_BUILD_IDENTITY "${REXGLUE_FULL_VERSION}")
-set(REXGLUE_NUMERIC_VERSION "0.15.0")
-set(REXGLUE_FLOOR_VERSION "0.15.0")
+set(REXGLUE_NUMERIC_VERSION "0.16.1")
+set(REXGLUE_FLOOR_VERSION "0.16.1")
 set(REXGLUE_VERSION_CHANNEL "renut-android")
 set(REX_PLATFORM "linux-arm64")
 string(TIMESTAMP REXGLUE_BUILD_TIMESTAMP "%Y%m%d_%H%M")
@@ -80,12 +80,10 @@ set(XXHASH_BUILD_XXHSUM OFF CACHE BOOL "" FORCE)
 set(XXHASH_BUNDLED_MODE ON CACHE BOOL "" FORCE)
 add_subdirectory("${DEPS}/xxHash/cmake_unofficial" xxhash)
 target_compile_options(xxhash PRIVATE -w)
-# SDL3 only because the SDK's apu, hid and ui CMake add their sdl3 driver modules unconditionally and those
-# link it; android/app/build.gradle builds only the app's targets, so neither is compiled nor shipped.
-set(SDL_SHARED ON CACHE BOOL "" FORCE)
-set(SDL_STATIC OFF CACHE BOOL "" FORCE)
-set(SDL_TESTS OFF CACHE BOOL "" FORCE)
-add_subdirectory("${DEPS}/sdl3" sdl3)
+# The SDK's CMake always declares its SDL3 driver modules, which link SDL3::SDL3; the app never selects them and
+# android/app/build.gradle builds only its own targets, so an empty target stands in and SDL3 is not configured.
+add_library(renut_no_sdl3 INTERFACE)
+add_library(SDL3::SDL3 ALIAS renut_no_sdl3)
 foreach(dep tomlplusplus simde renderdoc)
     add_library(${dep} INTERFACE)
 endforeach()
@@ -112,9 +110,18 @@ target_compile_options(excrypt PRIVATE -w)
 add_library(tlsf STATIC "${DEPS}/tlsf/tlsf.c")
 target_include_directories(tlsf PUBLIC "${DEPS}/tlsf")
 target_compile_options(tlsf PRIVATE -w)
+# zstd and smol-v (the shader cache of rexbase and rexxenos), declared as the SDK declares them, from the
+# same file's section for them.
+file(READ "${DEPS}/CMakeLists.txt" THIRD_PARTY_CMAKE)
+string(FIND "${THIRD_PARTY_CMAKE}" "set(ZSTD_LIB_DIR" ZSTD_START)
+string(FIND "${THIRD_PARTY_CMAKE}" "# xxHash" ZSTD_END)
+math(EXPR ZSTD_LENGTH "${ZSTD_END} - ${ZSTD_START}")
+string(SUBSTRING "${THIRD_PARTY_CMAKE}" ${ZSTD_START} ${ZSTD_LENGTH} ZSTD_CMAKE)
+string(REPLACE "\${CMAKE_CURRENT_SOURCE_DIR}" "${DEPS}" ZSTD_CMAKE "${ZSTD_CMAKE}")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/zstd.cmake" "${ZSTD_CMAKE}")
+include("${CMAKE_CURRENT_BINARY_DIR}/zstd.cmake")
 # The SDK's FFmpeg source list (libavutil and libavcodec, for XMA), taken from its thirdparty/CMakeLists.txt
 # from the FFmpeg section on, which has no dependency on the rest of that file.
-file(READ "${DEPS}/CMakeLists.txt" THIRD_PARTY_CMAKE)
 string(FIND "${THIRD_PARTY_CMAKE}" "set(FFMPEG_DIR" FFMPEG_START)
 string(SUBSTRING "${THIRD_PARTY_CMAKE}" ${FFMPEG_START} -1 FFMPEG_CMAKE)
 string(REPLACE "\${CMAKE_CURRENT_SOURCE_DIR}" "${DEPS}" FFMPEG_CMAKE "${FFMPEG_CMAKE}")
@@ -123,14 +130,6 @@ set(IS_ARM64 ON)
 set(IS_X86_64 OFF)
 include("${CMAKE_CURRENT_BINARY_DIR}/ffmpeg.cmake")
 
-# Bionic has no ucontext; the SDK's fiber code takes libucontext's.
-set(UCONTEXT "${RENUT_ROOT}/thirdparty/libucontext")
-add_library(renut_ucontext STATIC "${UCONTEXT}/arch/aarch64/getcontext.S"
-    "${UCONTEXT}/arch/aarch64/setcontext.S" "${UCONTEXT}/arch/aarch64/swapcontext.S"
-    "${UCONTEXT}/arch/aarch64/makecontext.c" "${UCONTEXT}/arch/aarch64/trampoline.c")
-target_include_directories(renut_ucontext PUBLIC "${UCONTEXT}/include" "${UCONTEXT}/arch/common/include"
-    PRIVATE "${UCONTEXT}/arch/aarch64" "${UCONTEXT}/arch/common")
-
 # The SDK's modules link pthread and rt, which bionic has no libraries for (they are in libc): targets of
 # those names stand in for them.
 add_library(pthread INTERFACE)
@@ -138,7 +137,6 @@ add_library(rt INTERFACE)
 
 # The SDK's modules, each one a shared library the app loads by name.
 add_subdirectory("${REXGLUE_ROOT}/src/base" base)
-target_link_libraries(rexbase PRIVATE renut_ucontext)
 add_subdirectory("${REXGLUE_ROOT}/src/xenos" xenos)
 add_subdirectory("${REXGLUE_ROOT}/src/ppc" ppc)
 add_subdirectory("${REXGLUE_ROOT}/src/filesystem" filesystem)
@@ -163,19 +161,13 @@ target_include_directories(rexgpu PRIVATE "${PROJECT_SOURCE_DIR}" "${PROJECT_SOU
 target_link_libraries(rexgpu PUBLIC rexbase)
 rexglue_add_version_resource(rexgpu DESCRIPTION "ReXGlue graphics")
 
-# The SDK's Android branches lean on helpers it does not define, and its memory, thread, crash and file
-# code on functions bionic only has in later API levels than the app's minimum; platform/shims/android_core.h
-# declares what they need, force-included into those four files.
-target_include_directories(rexbase PRIVATE "${RENUT_ANDROID}/include")
-target_include_directories(rexfilesystem-objects PRIVATE "${RENUT_ANDROID}/include")
-set_source_files_properties("${REXGLUE_ROOT}/src/base/threading_posix.cpp" "${REXGLUE_ROOT}/src/base/crash_posix.cpp"
-    "${REXGLUE_ROOT}/src/base/memory_posix.cpp" TARGET_DIRECTORY rexbase PROPERTIES
+# The SDK's crash and file code call functions bionic only has in later API levels than the app's minimum;
+# platform/shims/android_core.h declares them, force-included into those two files.
+set_source_files_properties("${REXGLUE_ROOT}/src/base/crash_posix.cpp" TARGET_DIRECTORY rexbase PROPERTIES
     COMPILE_OPTIONS "-include;${RENUT_ANDROID}/shims/android_core.h")
 set_source_files_properties("${REXGLUE_ROOT}/src/filesystem/host_file_posix.cpp"
     TARGET_DIRECTORY rexfilesystem-objects PROPERTIES
     COMPILE_OPTIONS "-include;${RENUT_ANDROID}/shims/android_core.h")
-set_source_files_properties("${REXGLUE_ROOT}/src/base/fiber_posix.cpp" TARGET_DIRECTORY rexbase PROPERTIES
-    COMPILE_OPTIONS "-include;${RENUT_ANDROID}/shims/android_ucontext.h")
 
 include("${RENUT_ROOT}/generated/android/sources.cmake")
 add_library(renut_guest OBJECT ${GENERATED_SOURCES})

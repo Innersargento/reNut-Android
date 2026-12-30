@@ -248,7 +248,7 @@
     <string name="menu_graphics_hint">分辨率、阴影、MSAA、垂直同步</string>
     <string name="credits_title">关于与致谢</string>
     <string name="credits_github">GitHub 源代码</string>
-    <string name="credits_body">PC 版 reNut 由 masterspike52 制作（游戏的重编译、钩子与文档），SolarCookies、ValcomDrifty、OlieGamerTV 和 XephyrCraft 提供了帮助。使用 RexGlue SDK、Plume、XenosRecomp (hedge-dev)、libadrenotools 与 liblinkernsbypass (bylaws) 以及 libucontext。Banjo-Kazooie: Nuts &amp; Bolts 归 Rare 与 Microsoft 所有；本应用不含任何游戏内容。</string>
+    <string name="credits_body">PC 版 reNut 由 masterspike52 制作（游戏的重编译、钩子与文档），SolarCookies、ValcomDrifty、OlieGamerTV 和 XephyrCraft 提供了帮助。使用 RexGlue SDK、Plume、XenosRecomp (hedge-dev)、libadrenotools 与 liblinkernsbypass (bylaws)。Banjo-Kazooie: Nuts &amp; Bolts 归 Rare 与 Microsoft 所有；本应用不含任何游戏内容。</string>
     <string name="menu_exit">退出游戏</string>
     <string name="menu_ach_none">该列表会在游戏首次启动时从游戏中读取，首局结束后会显示在这里。</string>
     <string name="ctrl_title">外接手柄</string>

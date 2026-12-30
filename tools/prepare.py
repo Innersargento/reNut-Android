@@ -46,16 +46,16 @@ XEX_PACKAGE = "org.renut.android"
 
 # RexGlue and Plume are git submodules of this repository (thirdparty/rexglue-sdk, thirdparty/plume),
 # used as released and never patched. Everything else the build needs is in thirdparty/ already, with
-# the project's changes applied: libucontext, libadrenotools and XenosRecomp (the shader tool).
+# the project's changes applied: libadrenotools and XenosRecomp (the shader tool).
 # See thirdparty/README.md. The code generator is not in the repository: ensure_host_sdk downloads the
 # release for this platform to external/ (sha256 checked) the first time.
 
 # The code generator, from the SDK release the sources are pinned to (sha256 as published by GitHub).
-HOST_SDK_VERSION = "0.15.0"
+HOST_SDK_VERSION = "0.16.1"
 HOST_SDK = {
-    "win-amd64": "4e0677a3057a93f0f83dfd71ca0a084daa671329bef5b97e3e9d013215d277c0",
-    "linux-amd64": "d017bc343f212b590623a155c4aceec1e26a05d34e4f8667ae23f47c40425fc9",
-    "linux-arm64": "99b05d08fcfa12e46c749ac043b09699291c9bce18cd1d60a8c8a75a9c75f5ae",
+    "win-amd64": "f836f889e7d566bf5930a5902f7a863b820a2bba1e056a3199c490fda673cd38",
+    "linux-amd64": "6fd1ba0218ddcf4e086451ec32d7d0d17603aa5baea34a7e578865ee88e0db14",
+    "linux-arm64": "9f2261b4a2eac3a5944c1bd37dfb4fc85d39469d410105ddee09595a7364558e",
 }
 
 STEP = [0]
@@ -381,7 +381,7 @@ def stage_deps(args):
     step("Dependências (submódulos e ferramentas de thirdparty/)")
     say("   RexGlue e Plume: submódulos de thirdparty/ (sem patches)")
     git("-C", str(ROOT), "submodule", "update", "--init", "--recursive")
-    for name in ("libucontext", "libadrenotools", "XenosRecomp"):
+    for name in ("libadrenotools", "XenosRecomp"):
         if not (THIRDPARTY / name).is_dir():
             fail("thirdparty/%s não está no repositório (clone incompleto?)." % name)
         say("   %s: thirdparty/%s" % (name, name))

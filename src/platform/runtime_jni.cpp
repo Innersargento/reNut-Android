@@ -30,8 +30,8 @@
 
 std::string renutCheatsSummary();
 void renutConfigureVulkanDriver(const std::string&, const std::string&, const std::string&, bool, const std::string&);
-// Own this entry point so the loader cannot resolve SDL's JNI_OnLoad through
-// our transitive dependencies. SDL is explicitly loaded/initialized by Java.
+// Own this entry point so the loader cannot resolve a JNI_OnLoad through
+// our transitive dependencies.
 // Android drops a native process's stderr unless a system property asks for it,
 // which hides Plume's own error lines (failed shader modules and pipelines).
 // Forward it to logcat instead.

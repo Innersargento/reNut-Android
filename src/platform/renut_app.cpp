@@ -152,11 +152,8 @@ void Checkpoint(const std::filesystem::path& root, const std::string& message) {
   std::ofstream(root / "runtime-report.txt", std::ios::app) << message << '\n';
 }
 
-// Guards the ABI assumptions used by libucontext's AArch64 assembly.
+// A round trip through the SDK's fibers before the game depends on them.
 void ValidateFibers() {
-  static_assert(offsetof(ucontext_t, uc_mcontext) + offsetof(mcontext_t, regs) == 184);
-  static_assert(offsetof(ucontext_t, uc_mcontext) + offsetof(mcontext_t, sp) == 432);
-  static_assert(offsetof(ucontext_t, uc_mcontext) + offsetof(mcontext_t, pc) == 440);
   using rex::platform::Fiber;
   struct State {
     Fiber* parent;
@@ -192,15 +189,13 @@ void RunSession(Session& session) {
   const std::filesystem::path root = session.root;
   auto note = [&](const std::string& s) { Checkpoint(root, s); };
   g_stop = false;
-  rex::memory::AndroidInitialize();
-  rex::platform::AndroidInitialize();
   try {
     if (session.launch) {
       const auto cheats = renutCheatsSummary();
       note(cheats.empty() ? std::string("Cheats: desligados") : "Cheats: " + cheats);
     }
     note("Renderizador: Plume");
-    note("RexGlue 0.11.0 / ARM64: biblioteca carregada.");
+    note("RexGlue 0.16.1 / ARM64: biblioteca carregada.");
     size_t mappings = 0;
     while (kPPCFuncMappings[mappings].host) ++mappings;
     note("Funções compiladas: " + std::to_string(mappings));
@@ -283,8 +278,6 @@ void RunSession(Session& session) {
   } catch (const std::exception& e) {
     note(std::string("Falha: ") + e.what());
   }
-  rex::platform::AndroidShutdown();
-  rex::memory::AndroidShutdown();
 }
 
 }  // namespace renut

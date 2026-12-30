@@ -1,36 +1,9 @@
-// Force-included into the SDK's memory_posix.cpp, threading_posix.cpp, crash_posix.cpp and
-// host_file_posix.cpp on Android (CMakeLists.txt). Those files are written for glibc, with Android
-// branches that lean on helpers the SDK does not define, and call functions bionic only has in later
-// API levels than the app's minimum. What they need is declared here, so the SDK stays as released.
+// Force-included into the SDK's crash_posix.cpp and host_file_posix.cpp on Android (CMakeLists.txt). They call
+// functions bionic only has in later API levels than the app's minimum (29); those are declared here, so the
+// SDK stays as released.
 #pragma once
-#include <errno.h>
-#include <pthread.h>
-#include <rex/main_android.h>
 
-#ifdef __cplusplus
-#include <algorithm>
-#include <cstring>
-#include <string_view>
-
-// threading_posix.cpp names the calling thread's object `current_thread` in a branch that only runs below
-// API 26 (the app's minimum is 29) but has to compile: a stand-in that is never true.
-struct RenutNoCurrentThread {
-  explicit operator bool() const { return false; }
-  const RenutNoCurrentThread* operator->() const { return this; }
-  const RenutNoCurrentThread& GetCondition() const { return *this; }
-  void SetAndroidPreAPI26Name(std::string_view) const {}
-};
-inline constexpr RenutNoCurrentThread current_thread{};
-#endif
-
-#ifndef PTHREAD_MUTEX_ROBUST
-// Bionic has no robust mutexes: "not supported", which the SDK's code treats as a plain mutex.
-#define PTHREAD_MUTEX_ROBUST 1
-static inline int pthread_mutexattr_setrobust(pthread_mutexattr_t*, int) { return ENOTSUP; }
-static inline int pthread_mutex_consistent(pthread_mutex_t*) { return ENOTSUP; }
-#endif
-
-// renameat2 is in bionic from API 30; the app's minimum is 29.
+// renameat2 is in bionic from API 30.
 #include <fcntl.h>
 #include <linux/fs.h>
 #include <sys/syscall.h>

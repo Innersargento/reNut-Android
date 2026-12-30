@@ -248,7 +248,7 @@
     <string name="menu_graphics_hint">Resolution, shadows, MSAA, VSync</string>
     <string name="credits_title">About and credits</string>
     <string name="credits_github">Code on GitHub</string>
-    <string name="credits_body">reNut for PC by masterspike52 (the recompilation of the game, its hooks and documentation), with help from SolarCookies, ValcomDrifty, OlieGamerTV and XephyrCraft. Uses RexGlue SDK, Plume, XenosRecomp (hedge-dev), libadrenotools and liblinkernsbypass (bylaws) and libucontext. Banjo-Kazooie: Nuts &amp; Bolts belongs to Rare and Microsoft; this app contains nothing of the game.</string>
+    <string name="credits_body">reNut for PC by masterspike52 (the recompilation of the game, its hooks and documentation), with help from SolarCookies, ValcomDrifty, OlieGamerTV and XephyrCraft. Uses RexGlue SDK, Plume, XenosRecomp (hedge-dev), libadrenotools and liblinkernsbypass (bylaws). Banjo-Kazooie: Nuts &amp; Bolts belongs to Rare and Microsoft; this app contains nothing of the game.</string>
     <string name="menu_exit">Exit game</string>
     <string name="menu_ach_none">The list is read from your game the first time it starts. It appears here after that first session.</string>
     <string name="ctrl_title">External controllers</string>
