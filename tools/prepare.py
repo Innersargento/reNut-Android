@@ -440,24 +440,16 @@ def stage_game(args):
         fail("%s não existe." % source)
     bundle = None
     if source.is_file() and source.suffix.lower() == ".iso":
-        sys.path.insert(0, str(TOOLS))
-        import xdvdfs
-        try:
-            disc = xdvdfs.Disc(str(source))
-        except xdvdfs.DiscError as e:
-            fail("%s: %s" % (source.name, e))
+        binary = host_sdk_binary()
+        if not binary:
+            fail("leitor de disco ausente (vem com o gerador de código). Rode o passo 'deps'.")
         folder = OUT / "game"
         have = sum(f.stat().st_size for f in folder.rglob("*") if f.is_file()) if folder.exists() else 0
-        if shutil.disk_usage(ROOT).free < max(0, disc.total - have) + 5 * 2 ** 30:
-            fail("espaço insuficiente para extrair o disco (%s)." % human(disc.total))
-        say("   extraindo %d arquivos (%s) para %s" % (len(disc.entries), human(disc.total), folder.relative_to(ROOT)))
-        marks = [0]
-
-        def progress(done, total):
-            if done * 20 // total != marks[0]:
-                marks[0] = done * 20 // total
-                say("   %d%%" % (marks[0] * 5))
-        disc.extract(str(folder), progress=progress)
+        # The image is at least as large as the files in it, so its size bounds the space needed.
+        if shutil.disk_usage(ROOT).free < max(0, source.stat().st_size - have) + 5 * 2 ** 30:
+            fail("espaço insuficiente para extrair o disco (%s)." % human(source.stat().st_size))
+        say("   extraindo o disco para %s" % folder.relative_to(ROOT))
+        run([binary, "vfs", "dump", source.resolve(), folder], log="disc.log")
         source = folder
     if source.is_dir():
         xex = find_ci(source, "default.xex")
